@@ -25,7 +25,8 @@
 
 ### Decision 3: Identity & OIDC Bearer Token Validation (ADR 0009, ADR 0010, Art. 7)
 - **Problem**: The system must authenticate users via signed bearer tokens and extract authoritative claims without trusting caller-supplied headers or body parameters.
-- **Decision**: Use **PyJWT with Cryptography** (`pyjwt[crypto]>=2.9`) to validate JWT tokens against Keycloak's standard OIDC discovery (`/.well-known/openid-configuration`) and JWKS (`/protocol/openid-connect/certs`) endpoints.
+- **Decision**: Use **PyJWT with Cryptography** (`pyjwt[crypto]>=2.9`) to validate JWT tokens.
+- **Key Material Sourcing**: Stage B validates against a configured RSA public key supplied through the environment. Fetching keys dynamically from Keycloak OIDC discovery (`/.well-known/openid-configuration`) and JWKS (`/protocol/openid-connect/certs`), including key rotation and caching, is a deliberate follow-up: it adds outbound network dependency and cache-invalidation state to the request path, and the static key keeps test suites hermetic. Deployments must therefore supply the current signing key as configuration.
 - **Enforcement Rules**:
   - Mandatory claim validation: `iss` (matches IdP issuer), `aud` (matches client audience), `exp` (unexpired), `nbf` (valid), and RSA signature (RS256).
   - Identity extraction: `sub` claim maps to `user_id`; `groups` claim maps to `caller.groups`.
@@ -37,16 +38,19 @@
 - **Decision**: 
   - Reuse the existing `FastEmbedAdapter` (`bge-small-en-v1.5` dense and `Qdrant/bm25` sparse).
   - Qdrant search uses Reciprocal Rank Fusion (RRF) between dense and sparse vector indices.
-  - Deterministic pre-filter: Filter clause in Qdrant hybrid query:
+  - Deterministic pre-filter: Filter clause in Qdrant hybrid query, expressed as an allow-list over lifecycle status so that an unrecognized or missing status can never pass:
     ```python
     models.Filter(
         must=[
-            models.FieldCondition(key="allowed_groups", match=models.MatchAny(any=list(caller_groups)))
+            models.FieldCondition(key="allowed_groups", match=models.MatchAny(any=list(caller_groups))),
+            models.FieldCondition(
+                key="status",
+                match=models.MatchAny(any=[LifecycleStatus.CURRENT, LifecycleStatus.DEPRECATED]),
+            ),
         ],
-        must_not=[models.FieldCondition(key="status", match=models.MatchValue(value="archived"))],
     )
     ```
-  - Zero-Leak Invariant: Non-authorized chunks are trimmed by Qdrant's storage engine at index level and never cross into application memory.
+  - Zero-Leak Invariant: Non-authorized chunks are trimmed by Qdrant's storage engine at index level and never cross into application memory. The filter is applied to every prefetch branch, and no query is ever issued with a widened group set.
 
 ### Decision 5: LLM Generation Gateway & Injection Defense (ADR 0008, ADR 0013, Arts. 7, 9)
 - **Problem**: LLM provider interactions must be standardized, cost-effective, prompt-isolated, and deterministic in test suites.
@@ -66,9 +70,9 @@
 ### Decision 7: Evaluation Stack & Quality Gates (ADR 0014, ADR 0015, Art. 9)
 - **Problem**: Evaluation suites must score pipeline performance without creating circular judge dependencies or requiring live HTTP servers.
 - **Decision**:
-  - Connect domain ports directly to `evals/conftest.py` (`retrieve_fn` and `generate_fn`).
+  - Wire `evals/conftest.py` to the production composition root so the suites exercise the same orchestration, trimming, and behavior resolution as the HTTP runtime. The wiring adapts input and output shapes only; per-case branching on query text, keywords, or document identifiers is prohibited.
   - **Phase 1 (Retrieval & Security)**: Deterministic scoring via `pytest` and `evals/harness.py`. No LLM-as-a-judge permitted. Hard failure if any `prohibited_doc_ids` or `prohibited_answer_keywords` are hit.
-  - **Phase 2 (Generation & Semantics)**: **RAGAS** (`ragas>=0.2`) evaluates faithfulness and citation consistency. Informational on PRs; calibrated thresholds on mainline.
+  - **Phase 2 (Generation & Semantics)**: Not implemented in this stage. Semantic faithfulness scoring (for example RAGAS) remains a documented follow-up; adding a scoring library now would introduce an evaluation dependency with its own model calls before the deterministic gates are trustworthy.
 
 ---
 
@@ -93,4 +97,4 @@
 - **LLM Gateway**: LiteLLM 1.50+ (Google Gemini Flash / Mock adapter)
 - **Security / OIDC**: PyJWT 2.9+, Cryptography 43+
 - **Telemetry**: OpenTelemetry Python SDK 1.28+, JSON structured logging
-- **Evaluation**: Pytest 9.1+, RAGAS 0.2+, `evals/harness.py`
+- **Evaluation**: Pytest 9.1+, `evals/harness.py`

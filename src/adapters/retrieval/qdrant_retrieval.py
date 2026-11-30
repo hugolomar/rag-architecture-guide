@@ -9,6 +9,7 @@ from typing import Any
 
 from qdrant_client import QdrantClient, models
 
+from src.domain.enums import Classification, Department, IdPGroup, LifecycleStatus
 from src.domain.exceptions import RetrievalProviderError
 from src.domain.ports.embeddings import EmbedderPort
 from src.domain.ports.retrieval import RetrievalPort
@@ -38,12 +39,14 @@ class QdrantRetrievalAdapter(RetrievalPort):
     def retrieve(
         self,
         query: str,
-        caller_groups: set[str],
+        caller_groups: set[IdPGroup],
         top_k: int = 3,
     ) -> list[RetrievedChunk]:
         """Retrieve authorized candidate chunks using dense + sparse hybrid search.
 
-        Enforces pre-inference security trimming (allowed_groups and status != archived).
+        Enforces pre-inference security trimming: allowed_groups intersects
+        caller_groups and status is within the retrievable lifecycle allow-list.
+        Implementations must never widen caller_groups for any purpose.
 
         Args:
             query: Natural language query string.
@@ -63,20 +66,23 @@ class QdrantRetrievalAdapter(RetrievalPort):
             sparse_batch = self.embedder.embed_sparse([query])
             sparse_indices, sparse_values = sparse_batch[0]
 
-            # Construct deterministic pre-inference security trimming filter
+            # Construct deterministic pre-inference security trimming filter using explicit allow-list (FR-004)
             filter_clause = models.Filter(
                 must=[
                     models.FieldCondition(
                         key="allowed_groups",
                         match=models.MatchAny(any=list(caller_groups)),
-                    )
-                ],
-                must_not=[
+                    ),
                     models.FieldCondition(
                         key="status",
-                        match=models.MatchValue(value="archived"),
-                    )
-                ],
+                        match=models.MatchAny(
+                            any=[
+                                LifecycleStatus.CURRENT.value,
+                                LifecycleStatus.DEPRECATED.value,
+                            ]
+                        ),
+                    ),
+                ]
             )
 
             # Build hybrid prefetch queries
@@ -119,6 +125,9 @@ class QdrantRetrievalAdapter(RetrievalPort):
             text = str(payload.get("text", ""))
             score = float(point.score) if point.score is not None else 0.0
             allowed_groups = [str(g) for g in payload.get("allowed_groups", [])]
+            raw_status = str(payload.get("status", LifecycleStatus.CURRENT))
+            raw_department = str(payload.get("department", Department.ENGINEERING))
+            raw_classification = str(payload.get("classification", Classification.INTERNAL))
 
             retrieved.append(
                 RetrievedChunk(
@@ -127,7 +136,18 @@ class QdrantRetrievalAdapter(RetrievalPort):
                     text=text,
                     score=score,
                     allowed_groups=allowed_groups,
+                    status=LifecycleStatus(raw_status),
+                    department=Department(raw_department),
+                    classification=Classification(raw_classification),
                 )
             )
+
+        # Enforce lifecycle ordering: current documents take precedence over superseded/deprecated (FR-014)
+        retrieved.sort(
+            key=lambda c: (
+                0 if c.status == LifecycleStatus.CURRENT else 1,
+                -c.score,
+            )
+        )
 
         return retrieved

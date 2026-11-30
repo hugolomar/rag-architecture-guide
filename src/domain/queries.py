@@ -7,7 +7,7 @@ caller context, candidate evidence chunks, and synthesis results.
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.domain.documents import ChunkId, DocId
-from src.domain.enums import BehaviorEnum
+from src.domain.enums import BehaviorEnum, Classification, Department, IdPGroup, LifecycleStatus
 
 
 class Citation(BaseModel):
@@ -22,8 +22,8 @@ class Citation(BaseModel):
 class CallerContext(BaseModel):
     """Verified identity context resolved from authoritative token claims."""
 
-    user_id: str = Field(..., description="Unique subject identifier from token sub claim")
-    groups: set[str] = Field(
+    user_id: str = Field(..., description="Opaque subject identifier from token sub claim")
+    groups: set[IdPGroup] = Field(
         ..., description="Authoritative group memberships from token groups claim"
     )
 
@@ -31,15 +31,24 @@ class CallerContext(BaseModel):
 
 
 class RetrievedChunk(BaseModel):
-    """Internal domain representation of an authorized candidate chunk."""
+    """Internal domain representation of an authorized candidate chunk.
+
+    Every chunk carries the full governance boundary of its parent document,
+    inseparably inherited at ingest time and verified at retrieval time.
+    """
 
     chunk_id: ChunkId = Field(..., description="Unique chunk identifier")
     doc_id: DocId = Field(..., description="Parent document identifier")
     text: str = Field(..., description="Text content of the chunk")
-    score: float = Field(..., description="Hybrid fusion relevance score")
-    allowed_groups: list[str] = Field(
-        ..., description="Document access groups inherited from manifest"
+    score: float = Field(
+        ..., description="Hybrid fusion relevance score, not a calibrated probability"
     )
+    allowed_groups: list[IdPGroup] = Field(
+        ..., min_length=1, description="Document access groups inherited from manifest"
+    )
+    status: LifecycleStatus = Field(..., description="Inherited lifecycle status")
+    department: Department = Field(..., description="Inherited owning department")
+    classification: Classification = Field(..., description="Inherited classification")
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 

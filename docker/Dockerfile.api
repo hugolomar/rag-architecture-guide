@@ -4,7 +4,7 @@ FROM python:3.14-slim AS builder
 WORKDIR /build
 
 # Install uv package manager
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.6.5 /uv /bin/uv
 
 # Copy dependency specifications
 COPY pyproject.toml uv.lock ./

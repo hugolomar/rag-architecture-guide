@@ -7,22 +7,14 @@ trigger: model_decision
 
 All concrete infrastructure adapters residing in `src/adapters/` must strictly comply with these engineering standards to isolate external dependencies and ensure resilient operation.
 
-## 1. Defensive Adapter Initialization & Operational Errors
-
+## 1. Defensive Adapter Initialization & Lifecycle
 Infrastructure adapters initializing third-party models, drivers, or network transports must never leak raw transport or socket exceptions:
+- **Singleton Lifecycle in Services**: Heavy adapters (embedder neural weights, vector store clients, LLM gateways) must be constructed once at service startup within the application lifespan context, never instantiated on a per-request basis.
 - **Scrub Low-Level Transport Errors**: Never leak raw socket timeouts or cryptic transport traces (e.g. `urllib3.ConnectTimeoutError`, raw HTTP connection drops) to upstream caller domains.
-- **Actionable Operational Exceptions**: Adapters must wrap external model/driver instantiation and remote calls in explicit, domain-meaningful exception handling. Error messages must communicate clear prerequisites (e.g., pre-cached weights in `~/.cache/`, unreachable identity providers, or down databases) to developers and operators.
+- **Actionable Operational Exceptions**: Adapters must wrap external model/driver instantiation and remote calls in explicit, domain-meaningful exception handling communicating clear prerequisites (e.g., pre-cached weights, unreachable network endpoints, down databases).
 
-## 2. Port Contract Compliance
-
+## 2. Port Contract Compliance & Defensive Filtering
 Every adapter must nominally implement its corresponding domain port:
 - Inherit explicitly from the corresponding abstract base class in `src/domain/ports/`.
 - Adhere strictly to port signatures and return types without adding proprietary or provider-leaking parameters to the public contract.
-
-## 3. Strict Boundary Error Handling in API Route Handlers
-
-FastAPI route handlers (`src/api/routes/`) must strictly manage errors across domain seams:
-- **Prohibition of Catch-All `except Exception`**: Route handlers must never catch bare `Exception`. Doing so masks internal software defects (which must bubble up as HTTP 500) as external infrastructure failures.
-- **Selective Upstream Mapping**: Only declared domain/infrastructure exceptions (e.g. `RetrievalProviderError`, `GenerationProviderError` inheriting from `UpstreamProviderError`) may be caught and mapped to HTTP 502 Bad Gateway.
-- **Timeout and Auth Granularity**: `TimeoutError` must map strictly to HTTP 504 Gateway Timeout; `AuthenticationError` must map strictly to HTTP 401 Unauthorized.
-
+- **Allow-List Filtering**: Access control and lifecycle filtering at external storage or retrieval boundaries must be expressed as strict allow-lists, ensuring uncataloged or missing governance states are withheld by default.

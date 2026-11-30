@@ -36,19 +36,19 @@ def _users() -> dict[str, dict]:
 
 
 def test_suite_lengths_and_unique_ids():
-    """Development and validation are 14 and 6. The hold-out, when present, adds 7.
+    """Development and validation are 20 and 6. The hold-out, when present, adds 7.
 
     No ``test_id`` is reused across the cases that are on disk.
     """
     dev = load_dev_suite()
     val = load_val_suite()
     protected = load_protected_suite()
-    assert len(dev) == 14
+    assert len(dev) == 20
     assert len(val) == 6
     if protected:
         assert len(protected) == 7
     ids = [case["test_id"] for case in dev + val + protected]
-    assert len(ids) == (27 if protected else 20)
+    assert len(ids) == (33 if protected else 26)
     assert len(set(ids)) == len(ids)
 
 

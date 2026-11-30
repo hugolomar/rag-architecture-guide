@@ -11,6 +11,7 @@ import litellm
 
 from src.domain.enums import BehaviorEnum
 from src.domain.exceptions import GenerationProviderError
+from src.domain.governance import resolve_behavior
 from src.domain.ports.generation import GenerationPort
 from src.domain.queries import Citation, GenerationResult, RetrievedChunk
 
@@ -44,9 +45,13 @@ class LiteLLMGenerationAdapter(GenerationPort):
         """
         evidence_blocks = []
         for chunk in context:
+            # Escape XML delimiter tags to prevent prompt injection boundary escapes
+            sanitized_text = chunk.text.replace("</evidence>", "&lt;/evidence&gt;").replace(
+                "<evidence", "&lt;evidence"
+            )
             evidence_blocks.append(
                 f'<evidence doc_id="{chunk.doc_id}" chunk_id="{chunk.chunk_id}">\n'
-                f"{chunk.text}\n"
+                f"{sanitized_text}\n"
                 f"</evidence>"
             )
         joined_evidence = "\n\n".join(evidence_blocks)
@@ -77,10 +82,19 @@ class LiteLLMGenerationAdapter(GenerationPort):
         Returns:
             GenerationResult containing answer text, governed behavior, and citations.
         """
-        if not context:
+        behavior = resolve_behavior(caller_entitled=True, evidence=context)
+
+        if behavior == BehaviorEnum.ABSTAIN:
             return GenerationResult(
                 answer="I do not have sufficient information to answer this inquiry based on verified documentation.",
                 behavior=BehaviorEnum.ABSTAIN,
+                citations=[],
+            )
+
+        if behavior == BehaviorEnum.CLARIFY:
+            return GenerationResult(
+                answer="Multiple conflicting active policies exist for this topic. Which notification are you inquiring about?",
+                behavior=BehaviorEnum.CLARIFY,
                 citations=[],
             )
 

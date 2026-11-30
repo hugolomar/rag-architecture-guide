@@ -101,3 +101,48 @@ def test_constitution_governance_articles_intact(
     assert required_article in constitution_content, (
         f"Constitution missing required governance clause: '{required_article}'"
     )
+
+
+# ==============================================================================
+# Plan Constitution Check Integrity (Zero-Hallucination Gate)
+# ==============================================================================
+
+
+def test_plan_constitution_checks_reference_valid_articles(
+    constitution_content: str,
+) -> None:
+    """Assert every article cited in any plan.md Constitution Check exists in the constitution.
+
+    Guards against LLM drift where Architecture Decision Records (ADRs) or imaginary
+    article numbers are cited as constitutional mandates.
+    """
+    valid_articles = {
+        int(match.group(1)) for match in re.finditer(r"### Article (\d+) —", constitution_content)
+    }
+    assert valid_articles, "No valid articles found in constitution.md"
+
+    specs_dir = Path("specs")
+    if not specs_dir.exists():
+        return
+
+    plan_files = list(specs_dir.glob("*/plan.md"))
+    assert plan_files, "Expected at least one plan.md file under specs/"
+
+    for plan_path in plan_files:
+        plan_text = plan_path.read_text(encoding="utf-8")
+        # Match table rows citing articles like "| **Article 1 (...)** |" or "| Article 1 |"
+        cited_articles = [
+            int(match.group(1))
+            for match in re.finditer(
+                r"\|\s*\*{0,2}Article\s+(\d+)(?:\s+[—–\-(].*?)?\*{0,2}\s*\|",
+                plan_text,
+                re.IGNORECASE,
+            )
+        ]
+
+        for cited_num in cited_articles:
+            assert cited_num in valid_articles, (
+                f"{plan_path} cites non-existent Article {cited_num} in Constitution Check. "
+                f"Valid articles defined in constitution.md are: {sorted(valid_articles)}. "
+                "Ensure ADR numbers are not being conflated with constitutional articles."
+            )

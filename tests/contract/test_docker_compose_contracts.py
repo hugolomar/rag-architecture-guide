@@ -1,0 +1,91 @@
+"""Contract test verifying docker-compose service configuration integrity.
+
+Enforces that every environment variable declared for services in docker-compose.yml
+maps to an existing settings field in the corresponding service configuration model.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+from src.api.config import APISettings
+from src.ingestion.config import IngestionConfig
+
+pytestmark = pytest.mark.contract
+
+ROOT = Path(__file__).resolve().parents[2]
+COMPOSE_FILE = ROOT / "docker" / "docker-compose.yml"
+
+
+def test_compose_file_exists() -> None:
+    """Verify docker-compose.yml exists."""
+    assert COMPOSE_FILE.exists(), f"Missing docker-compose.yml at {COMPOSE_FILE}"
+
+
+def test_compose_api_env_vars_map_to_api_settings() -> None:
+    """Assert all environment variables declared for 'api' map to APISettings fields.
+
+    Prevents silent drift where docker-compose sets a variable (e.g. QDRANT_COLLECTION_NAME)
+    that APISettings does not read (which expects qdrant_collection).
+    """
+    compose_data = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
+    api_service = compose_data.get("services", {}).get("api", {})
+    env_list = api_service.get("environment", [])
+
+    env_keys: list[str] = []
+    for item in env_list:
+        if isinstance(item, str):
+            key = item.split("=")[0].strip()
+            env_keys.append(key)
+        elif isinstance(item, dict):
+            env_keys.extend(item.keys())
+
+    # Valid settings fields in APISettings (case-insensitive in pydantic-settings)
+    valid_settings_fields = {field.lower() for field in APISettings.model_fields.keys()}
+    # Standard runtime/logging variables permitted
+    allowed_standard_keys = {"log_level"}
+
+    unmapped_keys = []
+    for k in env_keys:
+        k_lower = k.lower()
+        if k_lower not in valid_settings_fields and k_lower not in allowed_standard_keys:
+            unmapped_keys.append(k)
+
+    assert not unmapped_keys, (
+        f"docker-compose.yml 'api' service declares environment variables that do not "
+        f"map to APISettings fields: {unmapped_keys}. "
+        f"Available APISettings fields: {sorted(valid_settings_fields)}"
+    )
+
+
+def test_compose_ingestion_env_vars_map_to_ingestion_config() -> None:
+    """Assert all environment variables declared for 'ingestion' map to IngestionConfig fields."""
+    compose_data = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
+    ingestion_service = compose_data.get("services", {}).get("ingestion", {})
+    env_list = ingestion_service.get("environment", [])
+
+    env_keys: list[str] = []
+    for item in env_list:
+        if isinstance(item, str):
+            key = item.split("=")[0].strip()
+            env_keys.append(key)
+        elif isinstance(item, dict):
+            env_keys.extend(item.keys())
+
+    valid_config_fields = {field.lower() for field in IngestionConfig.model_fields.keys()}
+    allowed_standard_keys = {"log_level"}
+
+    unmapped_keys = []
+    for k in env_keys:
+        k_lower = k.lower()
+        if k_lower not in valid_config_fields and k_lower not in allowed_standard_keys:
+            unmapped_keys.append(k)
+
+    assert not unmapped_keys, (
+        f"docker-compose.yml 'ingestion' service declares environment variables that do not "
+        f"map to IngestionConfig fields: {unmapped_keys}. "
+        f"Available IngestionConfig fields: {sorted(valid_config_fields)}"
+    )

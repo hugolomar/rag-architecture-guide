@@ -59,8 +59,8 @@ def _load_suite(path_str: str, expected_len: int) -> list[dict]:
 
 
 def load_dev_suite() -> list[dict]:
-    """Return the 14 development cases used while changing the pipeline."""
-    return _load_suite("evals/suites/dev_set.json", 14)
+    """Return the development cases used while changing the pipeline."""
+    return _load_suite("evals/suites/dev_set.json", 20)
 
 
 def load_val_suite() -> list[dict]:

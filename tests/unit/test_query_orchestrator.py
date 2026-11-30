@@ -6,8 +6,8 @@ retrieval, grounded generation, and behavior resolution using mock ports.
 
 import pytest
 
-from src.adapters.auth.oidc_validator import AuthenticationError
-from src.domain.enums import BehaviorEnum
+from src.domain.enums import BehaviorEnum, IdPGroup
+from src.domain.exceptions import AuthenticationError
 from src.domain.ports.generation import GenerationPort
 from src.domain.ports.identity import TokenValidatorPort
 from src.domain.ports.retrieval import RetrievalPort
@@ -27,7 +27,7 @@ class StubTokenValidator(TokenValidatorPort):
     def __init__(self, context: CallerContext | None = None, should_fail: bool = False) -> None:
         self.context = context or CallerContext(
             user_id="user-123",
-            groups={"all-employees", "engineering-core"},
+            groups={IdPGroup.ALL_EMPLOYEES, IdPGroup.ENGINEERING_CORE},
         )
         self.should_fail = should_fail
 
@@ -42,12 +42,12 @@ class StubRetrievalPort(RetrievalPort):
 
     def __init__(self, chunks: list[RetrievedChunk] | None = None) -> None:
         self.chunks = chunks if chunks is not None else []
-        self.last_caller_groups: set[str] | None = None
+        self.last_caller_groups: set[IdPGroup] | None = None
 
     def retrieve(
         self,
         query: str,
-        caller_groups: set[str],
+        caller_groups: set[IdPGroup],
         top_k: int = 3,
     ) -> list[RetrievedChunk]:
         self.last_caller_groups = caller_groups
@@ -94,6 +94,9 @@ def test_orchestrator_ground_answer_flow() -> None:
         text="Docker deployment policy details.",
         score=0.95,
         allowed_groups=["engineering-core"],
+        status="current",
+        department="Engineering",
+        classification="internal",
     )
 
     validator = StubTokenValidator()
@@ -157,4 +160,3 @@ def test_orchestrator_rejects_unauthenticated_requests() -> None:
 
     with pytest.raises(AuthenticationError, match="Invalid or missing token"):
         orchestrator.execute(query="Any query", bearer_token="")
-

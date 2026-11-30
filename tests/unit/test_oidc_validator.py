@@ -112,7 +112,8 @@ def test_valid_token_extraction(rsa_key_pair: tuple[str, str]) -> None:
 
 def test_expired_token_rejection(rsa_key_pair: tuple[str, str]) -> None:
     """Verify that expired tokens fail loud."""
-    from src.adapters.auth.oidc_validator import AuthenticationError, OIDCValidatorAdapter
+    from src.adapters.auth.oidc_validator import OIDCValidatorAdapter
+    from src.domain.exceptions import AuthenticationError
 
     private_pem, public_pem = rsa_key_pair
     token = _build_test_token(private_pem, exp_offset=-60)
@@ -129,7 +130,8 @@ def test_expired_token_rejection(rsa_key_pair: tuple[str, str]) -> None:
 
 def test_invalid_issuer_rejection(rsa_key_pair: tuple[str, str]) -> None:
     """Verify that tokens from untrusted issuers fail loud."""
-    from src.adapters.auth.oidc_validator import AuthenticationError, OIDCValidatorAdapter
+    from src.adapters.auth.oidc_validator import OIDCValidatorAdapter
+    from src.domain.exceptions import AuthenticationError
 
     private_pem, public_pem = rsa_key_pair
     token = _build_test_token(private_pem, iss="https://rogue-idp.example")
@@ -146,7 +148,8 @@ def test_invalid_issuer_rejection(rsa_key_pair: tuple[str, str]) -> None:
 
 def test_invalid_audience_rejection(rsa_key_pair: tuple[str, str]) -> None:
     """Verify that tokens for different audiences fail loud."""
-    from src.adapters.auth.oidc_validator import AuthenticationError, OIDCValidatorAdapter
+    from src.adapters.auth.oidc_validator import OIDCValidatorAdapter
+    from src.domain.exceptions import AuthenticationError
 
     private_pem, public_pem = rsa_key_pair
     token = _build_test_token(private_pem, aud="other-api")
@@ -163,7 +166,8 @@ def test_invalid_audience_rejection(rsa_key_pair: tuple[str, str]) -> None:
 
 def test_missing_groups_claim_rejection(rsa_key_pair: tuple[str, str]) -> None:
     """Verify that tokens missing mandatory groups claim fail loud."""
-    from src.adapters.auth.oidc_validator import AuthenticationError, OIDCValidatorAdapter
+    from src.adapters.auth.oidc_validator import OIDCValidatorAdapter
+    from src.domain.exceptions import AuthenticationError
 
     private_pem, public_pem = rsa_key_pair
     now = int(time.time())

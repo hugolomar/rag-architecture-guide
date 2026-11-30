@@ -9,6 +9,7 @@ from collections.abc import Sequence
 
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
+from qdrant_client.http.exceptions import UnexpectedResponse
 
 from src.domain.models import VectorizedChunk
 from src.domain.ports.storage import ChunkStorageWriterPort
@@ -77,9 +78,11 @@ class QdrantStorageAdapter(ChunkStorageWriterPort):
                     field_name=field,
                     field_schema=models.PayloadSchemaType.KEYWORD,
                 )
-            except Exception:
-                # Index may already exist; safe to continue
-                pass
+            except UnexpectedResponse as exc:
+                # If index already exists, status is typically 409 or message indicates duplicate
+                if "already exists" in str(exc).lower() or exc.status_code == 409:
+                    continue
+                raise
 
     def upsert_chunks(self, collection_name: str, chunks: Sequence[VectorizedChunk]) -> int:
         """Persist a batch of vectorized chunks into Qdrant.

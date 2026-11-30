@@ -1,15 +1,22 @@
-"""Helper script to pre-compute and cache vectorized corpus points for hermetic evals."""
+"""Helper script to pre-compute and cache vectorized corpus points for hermetic evals.
+
+Uses the production batch ingestion pipeline and Qdrant storage adapter to index
+documents into an in-memory Qdrant client, then extracts points for evaluation caching.
+"""
 
 import json
 import logging
 import time
 from pathlib import Path
 
+from qdrant_client import QdrantClient
+
 from src.adapters.embeddings.fastembed_adapter import FastEmbedAdapter
+from src.adapters.storage.qdrant_adapter import QdrantStorageAdapter
+from src.adapters.telemetry.otel_emitter import TelemetryManager
 from src.ingestion.chunker import TablePreservingChunker
 from src.ingestion.config import IngestionConfig
-from src.ingestion.manifest_loader import load_and_validate_manifest
-from src.ingestion.parser import parse_markdown_document
+from src.ingestion.pipeline import run_ingestion_pipeline
 
 CACHE_FILE = Path("artifacts/corpus_points.json")
 logger = logging.getLogger(__name__)
@@ -21,43 +28,70 @@ def main() -> None:
         logger.info("Cache file %s already exists.", CACHE_FILE)
         return
 
-    logger.info("Building cached corpus points for evals...")
+    logger.info("Building cached corpus points for evals using production ingestion pipeline...")
     t0 = time.time()
-    config = IngestionConfig(dense_model_name="BAAI/bge-small-en-v1.5")
-    raw_dir = Path(config.rag_data_dir)
-    manifest_path = Path(config.rag_manifest_path)
-    active_records, _ = load_and_validate_manifest(manifest_path, raw_dir)
+    config = IngestionConfig(
+        dense_model_name="BAAI/bge-small-en-v1.5",
+        dense_vector_size=384,
+        qdrant_collection_name="eval_corpus_cache",
+    )
 
-    parsed_docs = [parse_markdown_document(raw_dir / m.relative_path, m) for m in active_records]
+    # 1. Instantiate domain ports and production adapters
+    embedder = FastEmbedAdapter(
+        dense_model_name=config.dense_model_name,
+        sparse_model_name=config.sparse_model_name,
+    )
+    in_memory_client = QdrantClient(":memory:")
+    storage = QdrantStorageAdapter(
+        vector_size=config.dense_vector_size,
+        client=in_memory_client,
+    )
+    chunker = TablePreservingChunker(
+        target_chunk_size=config.chunk_size,
+        chunk_overlap=config.chunk_overlap,
+    )
+    telemetry = TelemetryManager(
+        service_name=config.otel_service_name,
+        log_level=config.log_level,
+    )
 
-    chunker = TablePreservingChunker()
-    all_chunks = []
-    for doc in parsed_docs:
-        all_chunks.extend(chunker.chunk_document(doc))
+    # 2. Run the production ingestion pipeline
+    result = run_ingestion_pipeline(
+        config=config,
+        embedder=embedder,
+        storage=storage,
+        chunker=chunker,
+        telemetry=telemetry,
+    )
+    logger.info("Ingestion pipeline summary: %s", result)
 
-    logger.info("Chunked %d chunks. Embedding with FastEmbed (bge-small + BM25)...", len(all_chunks))
-    embedder = FastEmbedAdapter(dense_model_name="BAAI/bge-small-en-v1.5")
-    vectorized_chunks = embedder.vectorize_chunks(all_chunks)
+    # 3. Extract points from in-memory collection and serialize to cache file
+    scroll_res = in_memory_client.scroll(
+        collection_name=config.qdrant_collection_name,
+        limit=1000,
+        with_payload=True,
+        with_vectors=True,
+    )
+    points, _ = scroll_res
 
     serialized = []
-    for idx, vc in enumerate(vectorized_chunks):
-        serialized.append({
-            "id": idx + 1,
-            "dense_vector": vc.dense_vector,
-            "sparse_indices": vc.sparse_indices,
-            "sparse_values": vc.sparse_values,
-            "payload": {
-                "chunk_id": vc.chunk.chunk_id,
-                "doc_id": vc.chunk.doc_id,
-                "text": vc.chunk.text,
-                "allowed_groups": [str(g) for g in vc.chunk.allowed_groups],
-                "status": str(vc.chunk.status),
-                "department": str(vc.chunk.department),
-                "classification": str(vc.chunk.classification),
-                "chunk_index": vc.chunk.chunk_index,
-                "is_tabular": vc.chunk.is_tabular,
-            },
-        })
+    for idx, p in enumerate(points):
+        vectors = p.vector
+        dense = vectors.get("dense") if isinstance(vectors, dict) else []
+        sparse = vectors.get("sparse") if isinstance(vectors, dict) else None
+
+        sparse_indices = sparse.indices if sparse is not None else []
+        sparse_values = sparse.values if sparse is not None else []
+
+        serialized.append(
+            {
+                "id": idx + 1,
+                "dense_vector": dense,
+                "sparse_indices": list(sparse_indices),
+                "sparse_values": list(sparse_values),
+                "payload": p.payload,
+            }
+        )
 
     CACHE_FILE.write_text(json.dumps(serialized), encoding="utf-8")
     logger.info("Cached %d points to %s in %.2fs.", len(serialized), CACHE_FILE, time.time() - t0)

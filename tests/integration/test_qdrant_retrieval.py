@@ -129,7 +129,7 @@ def test_security_trimming_isolates_restricted_documents(populated_qdrant: Qdran
     # Caller has engineering-core only
     results = adapter.retrieve(
         query="compensation or deployment",
-        caller_groups={"engineering-core"},
+        caller_groups={IdPGroup.ENGINEERING_CORE},
         top_k=5,
     )
 
@@ -150,7 +150,7 @@ def test_lifecycle_filter_excludes_archived_documents(populated_qdrant: QdrantCl
 
     results = adapter.retrieve(
         query="Obsolete Docker deployment guidelines from 2018",
-        caller_groups={"engineering-core"},
+        caller_groups={IdPGroup.ENGINEERING_CORE},
         top_k=5,
     )
 

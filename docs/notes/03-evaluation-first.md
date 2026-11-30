@@ -49,13 +49,13 @@ The cases live in three files. A single array would let every local experiment, 
 
 | Suite | File | Cases | Who runs it | What a failure means |
 |---|---|---|---|---|
-| Development | `evals/suites/dev_set.json` | 14 | The person changing chunk size, the weight of the word-search channel, or a prompt | The work list. Failures are expected while iterating. |
+| Development | `evals/suites/dev_set.json` | 20 | The person changing chunk size, the weight of the word-search channel, or a prompt | The work list. Failures are expected while iterating. |
 | Validation | `evals/suites/val_set.json` | 6 | Pull-request CI, on every change | A regression. The merge stops. |
 | Protected | `evals/.secrets/protected_set.json` | 7 | The release workflow, once it exists | The quality gate. The release stops. |
 
-Development is open. It holds the lexical probes (`TC-01`, `TC-02`), one table (`TC-03`), the access pairs used while wiring the filter (`TC-05`, `TC-06`, `TC-07`, `TC-09`, `TC-10`, `TC-11`), both freshness mechanics that are safe to watch (`TC-12`, `TC-13`), the visible neighbour (`TC-15`), the authority deadline (`TC-18`), and one injection (`TC-25`).
+Development is open. It holds 20 cases for ongoing local development and regression: lexical probes (`TC-01`, `TC-02`), tabular extraction (`TC-03`), access pairs used while wiring security filters (`TC-05`, `TC-06`, `TC-07`, `TC-09`, `TC-10`, `TC-11`), freshness checks (`TC-12`, `TC-13`), semantic neighbours and runbooks (`TC-15`, `TC-16`), breach timelines (`TC-18`, `TC-19`), adversarial injection (`TC-25`), travel conditions (`TC-22`), ambiguous edge cases (`TC-23`), out-of-corpus abstention (`TC-20`), and cross-department RBAC (`TC-27`).
 
-Validation is the regression set for a pull request. It holds the runbook allow (`TC-16`), the customer deadline (`TC-19`), an out-of-corpus abstention (`TC-20`), the compound travel question (`TC-22`), the ambiguous breach (`TC-23`), and `TC-27-RBAC-CROSS-DEPT-RUNBOOK`. `TC-27` asks the runbook question as a people partner. `security-oncall` may answer it. `people-team` may not. Department is not an access rule. The employee guidelines are visible and share the vocabulary, so a filter that keys off topic or department instead of `allowed_groups` fails here.
+Validation is the blocking regression set for a pull request (6 blind cases covering unexercised areas of the corpus): leave and time-off policy rules (`TC-28`), confidential disciplinary appeal deadlines under RBAC (`TC-29`, `TC-30`), Docker storage driver kernel requirements (`TC-31`), structured logging attributes (`TC-32`), and domain abstention on out-of-corpus technology queries (`TC-33`). No code or prompts may be tuned against these cases.
 
 Protected is the hold-out. It is not used to choose a chunk size, the weight of the word-search channel, a prompt, or a model. It has seven cases and covers the same kinds of risk as the versioned suites: tables, access boundaries, freshness, messy questions, abstention, and an instruction that tries to change the caller's groups. This note does not name those cases or the strings that would pass them.
 

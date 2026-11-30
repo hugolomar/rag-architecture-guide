@@ -9,4 +9,3 @@ router = APIRouter(tags=["Health"])
 def healthcheck() -> dict[str, str]:
     """Return service health status."""
     return {"status": "ok"}
-

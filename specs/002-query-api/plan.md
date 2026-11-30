@@ -8,7 +8,9 @@
 
 This feature implements the **Runtime Plane (Stage B)** of the Governed RAG system. It exposes a secure, observable, contract-first HTTP service that allows authenticated enterprise callers to execute natural language queries against the governed knowledge base.
 
-The runtime enforces Zero-Trust security at the perimeter: inbound requests must supply an OIDC Bearer token validated via Keycloak/JWKS, extracting authoritative subject identity (`user_id`) and group claims (`groups`). It vectorizes queries using dual dense (`bge-small`) and sparse (`bm25`) FastEmbed representations matching the ingestion pipeline, performs hybrid retrieval in Qdrant with deterministic pre-inference security trimming (`allowed_groups ∩ caller.groups != ∅` and `status != archived`), grounds generation via in-process LiteLLM (Gemini Flash baseline) within protective prompt delimiters, classifies outcomes into governed behaviors (`ground_answer`, `deny_access`, `abstain`, `clarify`), and propagates OpenTelemetry distributed traces and latency metrics under a strict 10-second budget.
+The runtime enforces Zero-Trust security at the perimeter: inbound requests must supply an OIDC Bearer token validated via Keycloak/JWKS, extracting authoritative subject identity (`user_id`) and group claims (`groups`). It vectorizes queries using dual dense (`bge-small`) and sparse (`bm25`) FastEmbed representations matching the ingestion pipeline, performs hybrid retrieval in Qdrant with deterministic pre-inference security trimming (`allowed_groups ∩ caller.groups != ∅` and `status != archived`), grounds generation via in-process LiteLLM (Gemini Flash baseline) within protective prompt delimiters, classifies outcomes into governed behaviors (`ground_answer`, `deny_access`, `abstain`, `clarify`) through a single deterministic precedence rule in the domain, and propagates OpenTelemetry distributed traces and latency metrics under a strict 10-second budget.
+
+Retrieval is never executed outside the caller's authorized scope, so per-document denial is unknowable by design: `deny_access` is reserved for callers without an applicable entitlement, and every other empty-evidence outcome resolves to a uniform `abstain`. Superseded documents stay retrievable with current versions taking precedence; only `archived` content is withheld entirely.
 
 ---
 
@@ -60,17 +62,18 @@ The runtime enforces Zero-Trust security at the perimeter: inbound requests must
 | **Article 2 (Hexagonal Architecture & Composition Roots)** | **PASS** | Domain core (`src/domain/`) remains pure with zero external imports. Abstract ports defined in `src/domain/ports/`. FastAPI routes in `src/api/` act as Composition Root. |
 | **Article 3 (Behavioral Ports & Nominal Subtyping)** | **PASS** | Ports are defined as `abc.ABC` with `@abstractmethod` (`RetrievalPort`, `GenerationPort`, `TokenValidatorPort`). Adapters inherit nominally. |
 | **Article 4 (Data Contracts & Boundary Validation)** | **PASS** | Pydantic v2 models with `extra="forbid"`. Closed enums (`BehaviorEnum`). Access granted solely by intersection of caller groups with `allowed_groups`. |
+| **Article 5 (Simplicity and proportionality)** | **PASS** | Ports are introduced only where a provider boundary exists (identity, retrieval, generation). No IoC container, no speculative abstraction layers. |
 | **Article 6 (Single dependency authority)** | **PASS** | Dependencies managed exclusively through `pyproject.toml` and locked in `uv.lock`. |
-| **Article 7 (Zero-Trust & Deterministic Trimming)** | **PASS** | Identity resolved from OIDC token claims (`sub`, `groups`). Qdrant filters by `allowed_groups` and excludes `archived` before generation. Context isolated in delimiters against prompt injection. |
+| **Article 7 (Zero-Trust & Deterministic Trimming)** | **PASS** | Identity resolved from OIDC token claims (`sub`, `groups`). Qdrant filters by `allowed_groups` and excludes `archived` before generation; retrieval is never executed outside the caller's authorized scope, including for outcome classification. Context isolated in delimiters against prompt injection. |
 | **Article 8 (Secrets stay out of the tree)** | **PASS** | All API keys and tokens injected via environment variables; bearer tokens and credentials redacted from logs and traces. |
-| **Article 9 (The suites are the specification)** | **PASS** | Pipeline evaluates against `evals/suites/dev_set.json` and `val_set.json`. Zero-leak gate: any prohibited document or keyword is a hard failure. Responses strictly adhere to 4 behaviors. |
-| **Article 10 (Dual written-token and semantic retrieval)** | **PASS** | Dense (`bge-small`) and sparse (`bm25`) vectorization reused from FastEmbed adapter matching ingestion representations. |
-| **Article 11 (Testing pyramid and test-first development)** | **PASS** | Complete testing pyramid: unit tests (isolated logic), contract tests (OpenAPI drift), integration tests (FastAPI TestClient), and evaluation runner tests. |
-| **Article 12 (Observability Baseline & Data Hygiene)** | **PASS** | OpenTelemetry tracer/meter integrated into API. Trace ID and latency returned in response payload. Credential scrubbing enforced. |
-| **Article 13 (AI Observability & Prompt Governance)** | **PASS** | Prompts governed with protective delimiters (`<evidence>...</evidence>`). System directives isolate reference data from commands. |
-| **Article 14 (Evaluation Governance & Quality Gates)** | **PASS** | Multi-gate policy: `dev_set` for development, `val_set` blocking PR gate. Hard-blocking criteria for security leaks and behavior mismatches. |
-| **Article 15 (Evaluation Stack & Tooling Boundaries)** | **PASS** | Phase 1 retrieval scored deterministically via pytest and harness (no LLM judge); Phase 2 semantic metrics scored via RAGAS. |
-| **Article 17 (Container Packaging & Lifecycle)** | **PASS** | Multi-stage `Dockerfile.api` with non-root user and healthcheck endpoint (`/healthz`). |
+| **Article 9 (The suites are the specification)** | **PASS** | Evaluation runners exercise the production composition root; the harness wiring holds no per-case logic. `dev_set` drives iteration, `val_set` is the blocking gate and is never used for tuning. Zero-leak gate: any prohibited document or keyword is a hard failure. Responses strictly adhere to 4 behaviors. |
+| **Article 10 (Dual written-token and semantic retrieval)** | **PASS** | Dense (`bge-small`) and sparse (`bm25`) vectorization reused from FastEmbed adapter matching ingestion representations. Model identity is recorded with the collection and verified at startup. |
+| **Article 11 (Testing pyramid and test-first development)** | **PASS** | Complete testing pyramid: unit tests (isolated logic), contract tests (OpenAPI drift), integration tests against real Qdrant via testcontainers, and evaluation runner tests. |
+| **Article 12 (Executable architecture and quality gates)** | **PASS** | `import-linter` contracts cover the domain, orchestration, and API layers. OpenAPI drift and behavior-resolution contract tests block the merge. |
+| **Article 13 (Observability baseline, lifecycle, and data hygiene)** | **PASS** | OpenTelemetry tracer/meter integrated into the ASGI app with lifespan-bound flush. Trace ID and latency returned in the response payload. Audit records carry the opaque subject identifier, groups, and behavior; credentials and document text are scrubbed. |
+| **Article 14 (Container packaging and single-command deployment)** | **PASS** | Multi-stage `Dockerfile.api` with non-root user, pinned base images, and healthcheck endpoint (`/healthz`). Compose brings the full stack up in one command. |
+| **Article 15 (Supremacy)** | **PASS** | No local convention in this feature overrides a constitutional invariant; conflicts found during review were resolved in favour of the constitution. |
+| **Article 16 (Amendment procedure, versioning, and compliance)** | **PASS** | This plan records compliance explicitly. The telemetry identity decision is applied only after an approved constitutional amendment. |
 
 ---
 
@@ -101,6 +104,7 @@ src/
 │   ├── exceptions.py                # Domain and infrastructure exception hierarchy
 │   ├── documents.py                 # Document/Ingestion entities: ManifestRecord, CanonicalDocument, GovernedChunk, VectorizedChunk
 │   ├── queries.py                   # Query runtime entities: Citation, CallerContext, RetrievedChunk, GenerationResult
+│   ├── governance.py                # Pure behavior resolution rule: resolve_behavior() precedence (FR-015)
 │   └── ports/                       # Abstract Ports (abc.ABC)
 │       ├── retrieval.py             # RetrievalPort: retrieve(query, caller_groups, top_k)
 │       ├── generation.py            # GenerationPort: generate(query, context, user_id)
@@ -141,21 +145,22 @@ src/
 
 tests/
 ├── unit/                            # Pure unit tests (isolated, fast, no I/O)
-│   ├── test_query_domain.py         # Validates domain models, BehaviorEnum, Citation
-│   ├── test_query_orchestrator.py   # Orchestrator logic with Mock ports (deny, abstain, ground, clarify)
+│   ├── test_domain_modularization.py # Validates domain module split and public re-exports
+│   ├── test_behavior_resolution.py  # Validates the deterministic precedence rule (FR-015)
+│   ├── test_query_orchestrator.py   # Orchestrator logic with in-memory port doubles
+│   ├── test_generation_adapter.py   # Prompt delimiters, injection defense, citation extraction
 │   └── test_oidc_validator.py       # JWT claim parsing and validation with fixture keys
 │
 ├── contract/                        # Interface contract tests
-│   ├── test_openapi_drift.py        # Validates FastAPI schema matches contracts/openapi.yaml
-│   └── test_query_contracts.py      # Pydantic boundary validation tests
+│   └── test_openapi_drift.py        # Validates FastAPI schema matches contracts/openapi.yaml
 │
-└── integration/                     # Integration tests against real/in-memory adapters
-    ├── test_qdrant_retrieval.py     # Hybrid retrieval with pre-filtering against in-memory Qdrant
+└── integration/                     # Integration tests against real infrastructure
+    ├── test_qdrant_retrieval.py     # Hybrid retrieval with pre-filtering against a real Qdrant container
     ├── test_query_api_e2e.py        # FastAPI TestClient end-to-end tests (200, 401, 422, 502, 504)
     └── test_api_telemetry.py        # Trace propagation, latency_ms header/body, and token scrubbing
 
 evals/
-├── conftest.py                      # Wires retrieve_fn and generate_fn to domain ports
+├── conftest.py                      # Wires the suites to the production composition root (no per-case logic)
 └── runners/
     ├── test_retrieval_dev.py        # Local development suite (14 cases)
     └── test_regression_val.py       # Blocking PR gate suite (6 cases)
@@ -171,4 +176,10 @@ docker/
 
 ## Complexity Tracking
 
-> **Constitution Check: 100% PASS with 0 Violations.** No complexity exemptions required.
+No complexity exemptions are required: every abstraction in this feature maps to an explicit provider boundary.
+
+| Decision / Pattern | Why Needed | Simpler Alternative Rejected Because |
+| :--- | :--- | :--- |
+| **Behavior resolution as a pure domain rule** | A single authority for the FR-015 precedence order keeps the classification identical across the HTTP route, the orchestrator, and the evaluation suites. | Resolving behavior inside adapters or route handlers lets each path drift, which is how classification logic ended up duplicated in evaluation wiring. |
+| **Deterministic mock generation adapter** | Offline suites and CI need reproducible synthesis without network access or provider credentials. | Calling the real provider in tests makes runs non-deterministic, billable, and dependent on outbound connectivity. |
+| **Separate identity port** | Token verification is a swappable provider concern (Keycloak today, another IdP later) and must stay outside orchestration. | Validating tokens inline in the route couples the delivery layer to PyJWT and prevents hermetic identity fixtures. |

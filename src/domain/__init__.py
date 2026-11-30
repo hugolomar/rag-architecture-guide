@@ -22,6 +22,7 @@ from src.domain.exceptions import (
     RetrievalProviderError,
     UpstreamProviderError,
 )
+from src.domain.governance import resolve_behavior
 from src.domain.queries import (
     CallerContext,
     Citation,
@@ -50,4 +51,5 @@ __all__ = [
     "RetrievedChunk",
     "UpstreamProviderError",
     "VectorizedChunk",
+    "resolve_behavior",
 ]

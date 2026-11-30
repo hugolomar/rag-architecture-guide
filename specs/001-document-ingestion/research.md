@@ -28,7 +28,7 @@ Define an abstract strategy contract `DocumentChunker` and implement a default M
 
 ### Decision
 Use `fastembed` (version >= 0.4.0) with:
-1. **Dense Model**: `BAAI/bge-large-en-v1.5` (1024 dimensions, ONNX runtime) for semantic embeddings.
+1. **Dense Model**: a configurable BGE ONNX model for semantic embeddings. The default deployment uses `BAAI/bge-small-en-v1.5` (384 dimensions) for CPU-bound local and CI execution; `BAAI/bge-large-en-v1.5` (1024 dimensions) is supported where recall matters more than footprint. The dimension is never hardcoded: it is read from the embedder and propagated to collection creation, and the query path must resolve the same model identity as the collection it searches.
 2. **Sparse Model**: FastEmbed's native sparse BM25 generator (`Qdrant/bm25`) for exact written-token recall.
 
 Vector computation is executed in Python inside `src/adapters/embeddings/fastembed_adapter.py`, which implements the abstract `EmbedderPort`.
@@ -48,15 +48,17 @@ Vector computation is executed in Python inside `src/adapters/embeddings/fastemb
 
 ### Decision
 Configure a single Qdrant collection (named `governed_docs` or configurable via environment variable `QDRANT_COLLECTION_NAME`) with **Named Vectors**:
-- Vector `"dense"`: size 1024, distance `Cosine`.
+- Vector `"dense"`: size resolved from the configured embedder dimension, distance `Cosine`.
 - Sparse Vector `"sparse"`: index type `sparse`, with modifier `idf`.
-- Payload Schema:
+- Payload Schema, matching `contracts/qdrant-collection.json` and the `GovernedChunk` governance boundary:
+  - `chunk_id` (keyword)
   - `doc_id` (keyword, indexed)
   - `allowed_groups` (keyword array, indexed)
   - `status` (keyword, indexed)
-  - `department` (keyword)
-  - `classification` (keyword)
-  - `relative_path` (keyword)
+  - `department` (keyword, indexed)
+  - `classification` (keyword, indexed)
+  - `chunk_index` (integer)
+  - `is_tabular` (bool)
   - `text` (text)
 
 Points are upserted via `qdrant_client.QdrantClient.upsert(collection_name=..., points=...)` in batches (e.g., 50 points per call).

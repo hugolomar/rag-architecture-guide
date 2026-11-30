@@ -58,8 +58,8 @@ uv run pytest tests/integration/test_qdrant_writer.py tests/integration/test_tel
 uv run pytest tests/integration/test_fastembed_adapter.py tests/integration/test_ingestion_e2e.py -v
 ```
 
-### Simular entorno offline / validación de skip sin modelos
-Para comprobar de forma no destructiva que los tests de integración se saltan limpiamente (`SKIPPED`) con su mensaje explicativo cuando no hay pesos locales (sin necesidad de borrar `~/.cache/fastembed/`):
+### Simulate an offline environment (verify graceful skip without local weights)
+To confirm non-destructively that the integration tests skip cleanly with their actionable message when no local weights are present, without deleting `~/.cache/fastembed/`:
 ```bash
 FASTEMBED_CACHE_PATH=/tmp/empty HF_HUB_OFFLINE=1 uv run pytest tests/integration/test_fastembed_adapter.py tests/integration/test_ingestion_e2e.py
 ```
@@ -82,7 +82,7 @@ docker compose -f docker/docker-compose.yml run --rm ingestion
 The process outputs structured JSON logs to stdout:
 ```json
 {"timestamp": "2026-11-05T17:35:01Z", "level": "INFO", "run_id": "run-b7a2e", "stage": "manifest", "message": "Validated 36 documents in manifest.json"}
-{"timestamp": "2026-11-05T17:35:02Z", "level": "INFO", "run_id": "run-b7a2e", "stage": "filter", "message": "Filtered out DOC-CORP-004 (archived)"}
+{"timestamp": "2026-11-05T17:35:02Z", "level": "INFO", "run_id": "run-b7a2e", "stage": "filter", "message": "Filtered out DOC-HR-004 (archived)"}
 {"timestamp": "2026-11-05T17:35:10Z", "level": "INFO", "run_id": "run-b7a2e", "stage": "chunk", "message": "Generated 312 governed chunks (tables preserved)"}
 {"timestamp": "2026-11-05T17:35:28Z", "level": "INFO", "run_id": "run-b7a2e", "stage": "embed", "message": "Computed dual vectors (BGE dense + BM25 sparse)"}
 {"timestamp": "2026-11-05T17:35:32Z", "level": "INFO", "run_id": "run-b7a2e", "stage": "storage", "message": "Upserted 312 points to Qdrant collection 'governed_docs'"}
@@ -108,7 +108,7 @@ curl -X POST http://localhost:6333/collections/governed_docs/points/scroll \
 ```
 
 Verify that the returned point contains:
-1. `vector.dense`: array of 1024 floats.
+1. `vector.dense`: array of floats whose length equals the configured embedder dimension (384 for the default `BAAI/bge-small-en-v1.5`).
 2. `vector.sparse`: object with `indices` and `values`.
 3. `payload.allowed_groups`: non-empty array of valid groups.
 4. `payload.status`: either `"current"` or `"deprecated"`.

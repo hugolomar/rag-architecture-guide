@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from src.api.dependencies import get_orchestrator
 from src.api.main import app
-from src.domain.enums import BehaviorEnum
+from src.domain.enums import BehaviorEnum, IdPGroup
 from src.domain.exceptions import GenerationProviderError, RetrievalProviderError
 from src.domain.ports.generation import GenerationPort
 from src.domain.ports.identity import TokenValidatorPort
@@ -34,10 +34,14 @@ class MockTestTokenValidator(TokenValidatorPort):
     def validate_token(self, token: str) -> CallerContext:
         clean = token.replace("Bearer ", "").strip()
         if clean == "valid-eng-token":
-            return CallerContext(user_id="user-eng", groups={"engineering-core", "all-employees"})
+            return CallerContext(
+                user_id="user-eng", groups={IdPGroup.ENGINEERING_CORE, IdPGroup.ALL_EMPLOYEES}
+            )
         if clean == "valid-hr-token":
-            return CallerContext(user_id="user-hr", groups={"people-team", "all-employees"})
-        from src.adapters.auth.oidc_validator import AuthenticationError
+            return CallerContext(
+                user_id="user-hr", groups={IdPGroup.PEOPLE_TEAM, IdPGroup.ALL_EMPLOYEES}
+            )
+        from src.domain.exceptions import AuthenticationError
 
         raise AuthenticationError("Invalid test bearer token")
 
@@ -48,7 +52,7 @@ class MockTestRetriever(RetrievalPort):
     def retrieve(
         self,
         query: str,
-        caller_groups: set[str],
+        caller_groups: set[IdPGroup],
         top_k: int = 3,
     ) -> list[RetrievedChunk]:
         if "engineering-core" in caller_groups and "deployment" in query.lower():
@@ -59,6 +63,9 @@ class MockTestRetriever(RetrievalPort):
                     text="Docker deployment standards and configurations.",
                     score=0.91,
                     allowed_groups=["engineering-core"],
+                    status="current",
+                    department="Engineering",
+                    classification="internal",
                 )
             ]
         return []
@@ -176,12 +183,17 @@ def test_healthz_endpoint(test_client: TestClient) -> None:
 
 def test_query_upstream_provider_failure_returns_502(test_client: TestClient) -> None:
     """Verify 502 Bad Gateway when an upstream dependency fails."""
+
     class FailingRetriever(RetrievalPort):
-        def retrieve(self, query: str, caller_groups: set[str], top_k: int = 3) -> list[RetrievedChunk]:
+        def retrieve(
+            self, query: str, caller_groups: set[IdPGroup], top_k: int = 3
+        ) -> list[RetrievedChunk]:
             raise RetrievalProviderError("Qdrant connection dropped")
 
     class FailingGenerator(GenerationPort):
-        def generate(self, query: str, context: list[RetrievedChunk], user_id: str) -> GenerationResult:
+        def generate(
+            self, query: str, context: list[RetrievedChunk], user_id: str
+        ) -> GenerationResult:
             raise GenerationProviderError("LiteLLM 503 Service Unavailable")
 
     # 1. Retrieval failure produces 502
@@ -223,8 +235,11 @@ def test_query_upstream_provider_failure_returns_502(test_client: TestClient) ->
 
 def test_query_timeout_budget_exceeded_returns_504(test_client: TestClient) -> None:
     """Verify 504 Gateway Timeout when query execution exceeds timeout budget."""
+
     class TimingOutGenerator(GenerationPort):
-        def generate(self, query: str, context: list[RetrievedChunk], user_id: str) -> GenerationResult:
+        def generate(
+            self, query: str, context: list[RetrievedChunk], user_id: str
+        ) -> GenerationResult:
             raise TimeoutError("Execution budget 2000ms exceeded")
 
     timeout_orchestrator = QueryOrchestrator(

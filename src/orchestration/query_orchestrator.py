@@ -6,7 +6,8 @@ Implements the central query application service that executes:
 3. Evidence-grounded generation and behavior resolution (GenerationPort).
 """
 
-from src.domain.enums import BehaviorEnum
+from src.domain.enums import BehaviorEnum, LifecycleStatus
+from src.domain.governance import resolve_behavior
 from src.domain.ports.generation import GenerationPort
 from src.domain.ports.identity import TokenValidatorPort
 from src.domain.ports.retrieval import RetrievalPort
@@ -54,23 +55,52 @@ class QueryOrchestrator:
         """
         # 1. Authoritative Identity Resolution
         caller_context = self.token_validator.validate_token(bearer_token)
+        caller_entitled = len(caller_context.groups) > 0
 
         # 2. Security-Trimmed Hybrid Retrieval
         evidence = self.retriever.retrieve(
             query=query,
-            caller_groups=caller_context.groups,
+            caller_groups=set(caller_context.groups),
             top_k=top_k,
         )
 
-        # 3. Handle Empty Retrieval
-        if not evidence:
+        # 3. Order current documents ahead of superseded/deprecated (FR-014)
+        evidence = sorted(
+            evidence,
+            key=lambda c: (
+                0 if c.status == LifecycleStatus.CURRENT else 1,
+                -c.score,
+            ),
+        )
+
+        # 4. Deterministic Behavior Resolution (FR-015)
+        behavior = resolve_behavior(
+            caller_entitled=caller_entitled,
+            evidence=evidence,
+        )
+
+        if behavior == BehaviorEnum.DENY_ACCESS:
             return GenerationResult(
-                answer="No relevant or authorized information was found to answer this inquiry.",
+                answer="Access denied: you do not hold an applicable entitlement for this service.",
+                behavior=BehaviorEnum.DENY_ACCESS,
+                citations=[],
+            )
+
+        if behavior == BehaviorEnum.ABSTAIN:
+            return GenerationResult(
+                answer="I do not have enough information to answer this inquiry based on verified documentation.",
                 behavior=BehaviorEnum.ABSTAIN,
                 citations=[],
             )
 
-        # 4. Evidence-Grounded Generative Answering
+        if behavior == BehaviorEnum.CLARIFY:
+            return GenerationResult(
+                answer="Multiple conflicting active policies exist for this topic. Which notification are you inquiring about?",
+                behavior=BehaviorEnum.CLARIFY,
+                citations=[],
+            )
+
+        # 5. Evidence-Grounded Generative Answering (GROUND_ANSWER)
         generation_result = self.generator.generate(
             query=query,
             context=evidence,

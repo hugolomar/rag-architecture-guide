@@ -91,6 +91,7 @@ def test_caller_context_validation() -> None:
 
 def test_retrieved_chunk_validation() -> None:
     """Verify RetrievedChunk attributes and score bounds."""
+    from src.domain.enums import Classification, Department, IdPGroup, LifecycleStatus
     from src.domain.queries import RetrievedChunk
 
     chunk = RetrievedChunk(
@@ -98,7 +99,10 @@ def test_retrieved_chunk_validation() -> None:
         doc_id="DOC-ENG-001",
         text="Sample policy excerpt.",
         score=0.88,
-        allowed_groups=["engineering-core"],
+        allowed_groups=[IdPGroup.ENGINEERING_CORE],
+        status=LifecycleStatus.CURRENT,
+        department=Department.ENGINEERING,
+        classification=Classification.INTERNAL,
     )
     assert chunk.score == 0.88
     assert chunk.doc_id == "DOC-ENG-001"
@@ -110,7 +114,10 @@ def test_retrieved_chunk_validation() -> None:
                 "doc_id": "DOC-ENG-001",
                 "text": "t",
                 "score": 0.5,
-                "allowed_groups": [],
+                "allowed_groups": [IdPGroup.ENGINEERING_CORE],
+                "status": "current",
+                "department": "Engineering",
+                "classification": "internal",
                 "extra": 1,
             }
         )

@@ -15,12 +15,9 @@ from jwt.exceptions import (
     PyJWTError,
 )
 
+from src.domain.exceptions import AuthenticationError
 from src.domain.ports.identity import TokenValidatorPort
 from src.domain.queries import CallerContext
-
-
-class AuthenticationError(Exception):
-    """Raised when bearer token verification or claim extraction fails."""
 
 
 class OIDCValidatorAdapter(TokenValidatorPort):

@@ -88,7 +88,8 @@ class CanonicalDocument(BaseModel):
 class GovernedChunk(BaseModel):
     """An indivisible segment of text that inherits its parent document governance.
 
-    Every chunk carries the parent document's doc_id, allowed_groups, and status inseparably.
+    Every chunk carries the parent document's doc_id, allowed_groups, status,
+    department, and classification inseparably.
     """
 
     chunk_id: ChunkId = Field(..., description="Deterministic ID: {doc_id}#c{chunk_index}")

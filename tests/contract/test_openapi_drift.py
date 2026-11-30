@@ -1,6 +1,7 @@
 """Contract tests verifying zero drift between FastAPI runtime schema and openapi.yaml."""
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -13,7 +14,7 @@ CONTRACT_PATH = Path("specs/002-query-api/contracts/openapi.yaml")
 
 
 # ==========================================
-# OPENAPI CONTRACT DRIFT TESTS
+# OPENAPI CONTRACT DRIFT TESTS (T034)
 # ==========================================
 
 
@@ -62,3 +63,85 @@ def test_openapi_schema_drift_responses() -> None:
         assert code in spec_status_codes
         assert code in runtime_status_codes
 
+
+def test_openapi_schema_drift_security_schemes() -> None:
+    """Verify security schemes and requirement requirements match openapi.yaml."""
+    with open(CONTRACT_PATH, encoding="utf-8") as f:
+        spec_schema = yaml.safe_load(f)
+
+    runtime_schema = app.openapi()
+
+    spec_sec = spec_schema.get("components", {}).get("securitySchemes", {})
+    runtime_sec = runtime_schema.get("components", {}).get("securitySchemes", {})
+
+    assert "BearerAuth" in spec_sec
+    assert "BearerAuth" in runtime_sec
+    assert runtime_sec["BearerAuth"]["type"] == spec_sec["BearerAuth"]["type"]
+    assert runtime_sec["BearerAuth"]["scheme"] == spec_sec["BearerAuth"]["scheme"]
+
+    # Endpoint security requirements
+    spec_req = spec_schema["paths"]["/query"]["post"].get("security", [])
+    runtime_req = runtime_schema["paths"]["/query"]["post"].get("security", [])
+    assert {"BearerAuth": []} in spec_req
+    assert {"BearerAuth": []} in runtime_req
+
+
+def test_openapi_schema_drift_component_schemas_and_constraints() -> None:
+    """Exhaustively verify component schemas, property names, required fields, and constraints."""
+    with open(CONTRACT_PATH, encoding="utf-8") as f:
+        spec_schema = yaml.safe_load(f)
+
+    runtime_schema = app.openapi()
+
+    spec_schemas: dict[str, Any] = spec_schema.get("components", {}).get("schemas", {})
+    runtime_schemas: dict[str, Any] = runtime_schema.get("components", {}).get("schemas", {})
+
+    core_models = ["QueryRequest", "QueryResponse", "Citation", "ErrorResponse"]
+    for model_name in core_models:
+        assert model_name in spec_schemas, f"Missing {model_name} in openapi.yaml schemas"
+        assert model_name in runtime_schemas, f"Missing {model_name} in runtime OpenAPI schemas"
+
+        s_model = spec_schemas[model_name]
+        r_model = runtime_schemas[model_name]
+
+        # 1. Verify required fields
+        s_required = sorted(s_model.get("required", []))
+        r_required = sorted(r_model.get("required", []))
+        assert r_required == s_required, (
+            f"Required fields drift in {model_name}: expected {s_required}, got {r_required}"
+        )
+
+        # 2. Verify property set
+        s_props = s_model.get("properties", {})
+        r_props = r_model.get("properties", {})
+        assert set(r_props.keys()) == set(s_props.keys()), (
+            f"Properties mismatch in {model_name}: expected {set(s_props.keys())}, got {set(r_props.keys())}"
+        )
+
+    # Specific field constraint assertions
+
+    # QueryRequest.query: string, minLength=3, maxLength=500
+    r_query_prop = runtime_schemas["QueryRequest"]["properties"]["query"]
+    assert r_query_prop.get("type") == "string"
+    assert r_query_prop.get("minLength") == 3
+    assert r_query_prop.get("maxLength") == 500
+
+    # QueryRequest.top_k: integer, min=1, max=10, default=3
+    r_topk_prop = runtime_schemas["QueryRequest"]["properties"]["top_k"]
+    assert r_topk_prop.get("type") == "integer"
+    assert int(r_topk_prop.get("minimum", 0)) == 1
+    assert int(r_topk_prop.get("maximum", 0)) == 10
+    assert r_topk_prop.get("default") == 3
+
+    # Citation patterns
+    r_doc_id_prop = runtime_schemas["Citation"]["properties"]["doc_id"]
+    r_chunk_id_prop = runtime_schemas["Citation"]["properties"]["chunk_id"]
+    assert r_doc_id_prop.get("pattern") == "^DOC-[A-Z]{2,4}-[0-9]{3}$"
+    assert r_chunk_id_prop.get("pattern") == "^DOC-[A-Z]{2,4}-[0-9]{3}#c[0-9]+$"
+
+    # BehaviorEnum values
+    s_behavior_enum = sorted(spec_schemas["BehaviorEnum"].get("enum", []))
+    r_behavior_enum = sorted(runtime_schemas["BehaviorEnum"].get("enum", []))
+    assert r_behavior_enum == s_behavior_enum, (
+        f"BehaviorEnum drift: expected {s_behavior_enum}, got {r_behavior_enum}"
+    )

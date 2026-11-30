@@ -2,6 +2,7 @@
 
 import abc
 
+from src.domain.enums import IdPGroup
 from src.domain.queries import RetrievedChunk
 
 
@@ -12,16 +13,18 @@ class RetrievalPort(abc.ABC):
     def retrieve(
         self,
         query: str,
-        caller_groups: set[str],
+        caller_groups: set[IdPGroup],
         top_k: int = 3,
     ) -> list[RetrievedChunk]:
         """Retrieve authorized candidate chunks using dense + sparse hybrid search.
 
-        Must enforce pre-inference security trimming (allowed_groups and status != archived).
+        Must enforce pre-inference security trimming: allowed_groups intersects
+        caller_groups and status is within the retrievable lifecycle allow-list.
+        Implementations must never widen caller_groups for any purpose.
 
         Args:
             query: Natural language query string.
-            caller_groups: Set of verified caller group claims.
+            caller_groups: Set of verified caller IdP group claims.
             top_k: Maximum number of candidate chunks to return.
 
         Returns:

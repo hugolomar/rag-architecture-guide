@@ -50,4 +50,3 @@ class ErrorResponse(BaseModel):
     error_code: str = Field(..., description="Domain or transport error code.")
 
     model_config = ConfigDict(extra="forbid")
-

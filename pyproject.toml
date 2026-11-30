@@ -54,7 +54,8 @@ ignore = [
 
 [tool.mypy]
 python_version = "3.14"
-files = ["src", "tests"]
+files = ["src", "tests", "evals"]
+strict = true
 disallow_any_generics = true
 disallow_untyped_defs = true
 warn_return_any = true
@@ -63,6 +64,12 @@ plugins = ["pydantic.mypy"]
 [[tool.mypy.overrides]]
 module = ["fastembed.*", "frontmatter.*", "yaml.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["evals.*"]
+disallow_untyped_defs = false
+check_untyped_defs = false
+disallow_any_generics = false
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
@@ -76,7 +83,7 @@ markers = [
     # --- 1. Software Testing Pyramid (Uso obligatorio en tests/) ---
     "unit: Unit tests tier (in-memory, pure domain models, isolated parsers)",
     "contract: Contract verification tests tier (schema and structural invariants)",
-    "integration: Integration tests tier (adapters, in-memory databases, and I/O)",
+    "integration: Integration tests tier (adapters, real infrastructure via testcontainers, and I/O)",
 
     # --- 2. RAG Quality Gates & Evaluation Suites (evals/) ---
     "dev: Development suite tests (14 cases)",

@@ -35,9 +35,9 @@ def test_json_log_formatter_produces_structured_json() -> None:
         args=(),
         exc_info=None,
     )
-    record.stage = "manifest"  # type: ignore[attr-defined]
-    record.doc_count = 36  # type: ignore[attr-defined]
-    record.chunks_indexed = 120  # type: ignore[attr-defined]
+    record.stage = "manifest"
+    record.doc_count = 36
+    record.chunks_indexed = 120
 
     formatted_str = formatter.format(record)
     data = json.loads(formatted_str)

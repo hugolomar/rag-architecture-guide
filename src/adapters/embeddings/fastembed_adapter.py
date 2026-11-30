@@ -63,7 +63,10 @@ class FastEmbedAdapter(EmbedderPort):
         """Lazily initialize the dense ONNX model."""
         if self._dense_model is None:
             try:
-                self._dense_model = TextEmbedding(model_name=self.dense_model_name)
+                self._dense_model = TextEmbedding(
+                    model_name=self.dense_model_name,
+                    cache_dir="/tmp/fastembed_cache",
+                )
             except Exception as exc:
                 raise RuntimeError(
                     f"Failed to initialize dense model '{self.dense_model_name}'. "
@@ -77,7 +80,10 @@ class FastEmbedAdapter(EmbedderPort):
         """Lazily initialize the sparse BM25 model."""
         if self._sparse_model is None:
             try:
-                self._sparse_model = SparseTextEmbedding(model_name=self.sparse_model_name)
+                self._sparse_model = SparseTextEmbedding(
+                    model_name=self.sparse_model_name,
+                    cache_dir="/tmp/fastembed_cache",
+                )
             except Exception as exc:
                 raise RuntimeError(
                     f"Failed to initialize sparse model '{self.sparse_model_name}'. "

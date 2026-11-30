@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from src.api.dependencies import get_orchestrator
 from src.api.main import app
-from src.domain.enums import BehaviorEnum
+from src.domain.enums import BehaviorEnum, IdPGroup
 from src.domain.ports.generation import GenerationPort
 from src.domain.ports.identity import TokenValidatorPort
 from src.domain.ports.retrieval import RetrievalPort
@@ -25,13 +25,15 @@ class DummyValidator(TokenValidatorPort):
     """Stub validator returning valid user."""
 
     def validate_token(self, token: str) -> CallerContext:
-        return CallerContext(user_id="user-tel", groups={"all-employees"})
+        return CallerContext(user_id="user-tel", groups={IdPGroup.ALL_EMPLOYEES})
 
 
 class DummyRetriever(RetrievalPort):
     """Stub retriever returning 1 chunk."""
 
-    def retrieve(self, query: str, caller_groups: set[str], top_k: int = 3) -> list[RetrievedChunk]:
+    def retrieve(
+        self, query: str, caller_groups: set[IdPGroup], top_k: int = 3
+    ) -> list[RetrievedChunk]:
         return [
             RetrievedChunk(
                 chunk_id="DOC-TEL-001#c0",
@@ -39,6 +41,9 @@ class DummyRetriever(RetrievalPort):
                 text="Telemetry sample.",
                 score=0.9,
                 allowed_groups=["all-employees"],
+                status="current",
+                department="Engineering",
+                classification="internal",
             )
         ]
 

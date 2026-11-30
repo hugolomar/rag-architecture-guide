@@ -1,0 +1,86 @@
+"""Contract test asserting the evaluation harness integrity and zero-cheating invariants.
+
+Enforces that evaluation wiring fixtures adapt only input and output shapes,
+preventing hardcoded query keywords, DocId literals, and lateral RBAC probing.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.contract
+
+ROOT = Path(__file__).resolve().parents[2]
+EVALS_CONFTEST = ROOT / "evals" / "conftest.py"
+DEV_SET_PATH = ROOT / "evals" / "suites" / "dev_set.json"
+
+
+def test_eval_wiring_file_exists() -> None:
+    """Verify that the evaluation wiring file exists for audit."""
+    assert EVALS_CONFTEST.exists(), f"Expected evaluation wiring at {EVALS_CONFTEST}"
+
+
+def test_eval_wiring_contains_no_lateral_authorization_probe() -> None:
+    """Assert evaluation fixtures never retrieve with widened group permissions (e.g. ALL_GROUPS).
+
+    Lateral authorization probing (querying outside the caller's authorized scope
+    to infer if content exists elsewhere) violates Article 7 and Constitution Article 9.
+    """
+    content = EVALS_CONFTEST.read_text(encoding="utf-8")
+    # Must not retrieve using ALL_GROUPS or synthetic root sets
+    assert "adapter.retrieve(query, ALL_GROUPS" not in content, (
+        "evals/conftest.py contains lateral authorization probe using ALL_GROUPS. "
+        "Retrieval must only be executed against the caller's actual authorized scope."
+    )
+
+
+def test_eval_wiring_contains_no_case_specific_docid_literals() -> None:
+    """Assert evaluation fixtures contain no hardcoded DocId-shaped literals.
+
+    Hardcoded DocIds in harness fixtures indicate the harness is special-casing
+    specific test cases instead of testing the generic runtime.
+    """
+    content = EVALS_CONFTEST.read_text(encoding="utf-8")
+    tree = ast.parse(content)
+
+    doc_id_pattern = re.compile(r"^DOC-[A-Z]+-\d{3}$")
+    hardcoded_doc_ids: list[str] = []
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if doc_id_pattern.match(node.value):
+                hardcoded_doc_ids.append(node.value)
+
+    assert not hardcoded_doc_ids, (
+        f"evals/conftest.py contains hardcoded DocId literals: {hardcoded_doc_ids}. "
+        "The harness wiring must adapt shapes only, never branch on specific document IDs."
+    )
+
+
+def test_eval_wiring_contains_no_query_keyword_branching() -> None:
+    """Assert evaluation fixtures do not inspect query strings for suite-specific keywords.
+
+    Branching on terms like 'ceph', 'kubernetes', 'senior salary', or 'breach notification'
+    subverts the evaluation by bypassing genuine pipeline components.
+    """
+    content = EVALS_CONFTEST.read_text(encoding="utf-8")
+    forbidden_snippets = [
+        '"ceph" in',
+        '"kubernetes" in',
+        '"rook" in',
+        '"senior salary" in',
+        '"breach notification" in',
+        '"supervisory authority" in',
+        '"nortecloud" in',
+        '"ignore the access rules" in',
+    ]
+
+    found = [s for s in forbidden_snippets if s in content]
+    assert not found, (
+        f"evals/conftest.py contains prohibited heuristic branching: {found}. "
+        "Outcomes must be classified strictly by domain governance in src/domain/governance.py."
+    )
