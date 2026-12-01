@@ -11,6 +11,7 @@ from src.adapters.embeddings.fastembed_adapter import FastEmbedAdapter
 from src.adapters.generation.litellm_adapter import LiteLLMGenerationAdapter
 from src.adapters.generation.mock_adapter import MockGenerationAdapter
 from src.adapters.retrieval.qdrant_retrieval import QdrantRetrievalAdapter
+from src.adapters.telemetry.otel_emitter import TelemetryManager
 from src.api.config import APISettings
 from src.domain.ports.generation import GenerationPort
 from src.domain.ports.identity import TokenValidatorPort
@@ -80,7 +81,22 @@ def get_generator(
         return generator
     if settings.use_mock_generation:
         return MockGenerationAdapter()
-    return LiteLLMGenerationAdapter(model_name=settings.llm_model_name)
+    return LiteLLMGenerationAdapter(
+        model_name=settings.llm_model_name,
+        timeout=settings.timeout_budget_seconds,
+    )
+
+
+def get_telemetry_manager(
+    request: Request,
+    settings: Annotated[APISettings, Depends(get_settings)],
+) -> TelemetryManager:
+    """Retrieve application-scoped TelemetryManager singleton."""
+    manager: TelemetryManager | None = getattr(request.app.state, "telemetry_manager", None)
+    if manager is None or manager.is_shutdown:
+        manager = TelemetryManager(service_name=settings.service_name)
+        request.app.state.telemetry_manager = manager
+    return manager
 
 
 def get_orchestrator(

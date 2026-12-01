@@ -107,14 +107,21 @@ For complete step-by-step local validation, see the [Quickstart Guide](specs/001
 ```text
 ├── data/                  # Source documents (data/raw/) and governance manifest (data/manifest.json)
 ├── src/
-│   ├── domain/            # Pure business entities, enums, and abstract behavioral ports
-│   │   ├── models.py      # GovernedChunk, VectorizedChunk, CanonicalDocument
+│   ├── domain/            # Pure business entities, enums, governance rules, and abstract ports
+│   │   ├── documents.py   # ManifestRecord, CanonicalDocument, GovernedChunk, VectorizedChunk
+│   │   ├── queries.py     # CallerContext, RetrievedChunk, Citation, GenerationResult
+│   │   ├── governance.py  # Pure deterministic behavior resolution (resolve_behavior)
 │   │   ├── manifest.py    # In-memory manifest validation and lifecycle filtering
-│   │   └── ports/         # Outbound behavioral ports (EmbedderPort, ChunkStorageWriterPort)
+│   │   └── ports/         # Outbound behavioral ports (Embedder, Storage, Retrieval, Generation, Identity)
 │   ├── adapters/          # Concrete infrastructure implementations
+│   │   ├── auth/          # OIDC JWT validator adapter (PyJWT)
 │   │   ├── embeddings/    # FastEmbed adapter (dense + sparse BM25)
-│   │   ├── storage/       # Qdrant adapter with collection contracts and payload indexers
-│   │   └── telemetry/     # OpenTelemetry manager and lifecycle flusher
+│   │   ├── generation/    # LiteLLM and deterministic mock generation adapters
+│   │   ├── retrieval/     # Qdrant hybrid search adapter with pre-inference trimming
+│   │   ├── storage/       # Qdrant writer adapter with collection contracts and model parity
+│   │   └── telemetry/     # OpenTelemetry manager, audit logger, and lifecycle flusher
+│   ├── orchestration/     # Application query coordinator (QueryOrchestrator)
+│   ├── api/               # FastAPI Query API delivery boundary and Composition Root
 │   └── ingestion/         # Batch data plane pipeline and CLI entrypoint
 │       ├── pipeline.py    # Use case orchestrator (run_ingestion_pipeline)
 │       ├── chunker.py     # Table-preserving Markdown chunker

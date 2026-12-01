@@ -45,3 +45,23 @@ forbidden_modules =
     fastembed
     litellm
     jwt
+
+[importlinter:contract:api-boundary-isolation]
+name = API routes and schemas must not import concrete infrastructure adapters directly
+type = forbidden
+source_modules =
+    src.api.routes
+    src.api.schemas
+forbidden_modules =
+    src.adapters.auth
+    src.adapters.embeddings
+    src.adapters.generation
+    src.adapters.retrieval
+    src.adapters.storage
+    src.ingestion
+    qdrant_client
+    fastembed
+    litellm
+    jwt
+ignore_imports =
+    src.api.routes.query -> src.api.dependencies

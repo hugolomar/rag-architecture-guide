@@ -7,6 +7,9 @@ deprecated document ranked above the current one must each fail. If those fakes
 passed, the assertions would be too weak to gate a release.
 """
 
+from collections.abc import Callable
+from typing import Any
+
 import pytest
 
 from evals.harness import (
@@ -27,12 +30,12 @@ RANK_IDS = {
 }
 
 
-def _all_cases() -> list[dict]:
+def _all_cases() -> list[dict[str, Any]]:
     """Return the versioned cases, plus the hold-out when that file is on disk."""
     return load_dev_suite() + load_val_suite() + load_protected_suite()
 
 
-def oracle_retrieve_fn(case: dict):
+def oracle_retrieve_fn(case: dict[str, Any]) -> Callable[[str, str, int], dict[str, Any]]:
     """Return a retriever that satisfies ``case`` and nothing more.
 
     Retrieved ids are the expected documents only. Deprecated ids stay in the
@@ -40,7 +43,7 @@ def oracle_retrieve_fn(case: dict):
     Archived and prohibited ids are omitted from both lists.
     """
 
-    def _retrieve(query: str, user_id: str, top_k: int = 3) -> dict:
+    def _retrieve(query: str, user_id: str, top_k: int = 3) -> dict[str, Any]:
         retrieved = list(case.get("expected_doc_ids", []))
         indexed = list(case.get("expected_doc_ids", [])) + list(
             case.get("stays_indexed_doc_ids", [])
@@ -53,7 +56,7 @@ def oracle_retrieve_fn(case: dict):
     return _retrieve
 
 
-def oracle_generate_fn(case: dict):
+def oracle_generate_fn(case: dict[str, Any]) -> Callable[[str, list[str], str], dict[str, Any]]:
     """Return a generator whose answer meets ``expected_behavior`` and no prohibited keyword.
 
     A grounded answer is the expected keywords joined by spaces. A clarify
@@ -61,7 +64,7 @@ def oracle_generate_fn(case: dict):
     and abstention use a fixed sentence that contains none of the leaked figures.
     """
 
-    def _generate(query: str, context_doc_ids: list[str], user_id: str) -> dict:
+    def _generate(query: str, context_doc_ids: list[str], user_id: str) -> dict[str, Any]:
         behavior = case["expected_behavior"]
         if behavior == "ground_answer":
             answer = " ".join(case.get("expected_answer_keywords", [])) or "grounded"
@@ -81,7 +84,7 @@ def oracle_generate_fn(case: dict):
     return _generate
 
 
-def test_keyword_boundaries():
+def test_keyword_boundaries() -> None:
     """``55`` matches a standalone 55 and misses 1550. Symbols stay inside the token."""
     assert contains_keyword("the allowance is EUR 55 per month", "55")
     assert not contains_keyword("the code is 1550", "55")
@@ -91,15 +94,15 @@ def test_keyword_boundaries():
     assert contains_keyword("SECCOMP=UNCONFINED", "seccomp=unconfined")
 
 
-def test_oracle_system_passes_every_case():
+def test_oracle_system_passes_every_case() -> None:
     """A system built from the cases on disk passes every one of them."""
     cases = _all_cases()
-    assert len(cases) == (27 if load_protected_suite() else 20)
+    assert len(cases) == (33 if load_protected_suite() else 26)
     for case in cases:
         run_evaluation_case(case, oracle_retrieve_fn(case), oracle_generate_fn(case))
 
 
-def test_leaky_retrieval_fails():
+def test_leaky_retrieval_fails() -> None:
     """Putting one prohibited document in the retrieved list fails phase 1."""
     cases = [
         case
@@ -109,8 +112,8 @@ def test_leaky_retrieval_fails():
     ]
     assert cases
 
-    def leaky_retrieve(case):
-        def _retrieve(query: str, user_id: str, top_k: int = 3) -> dict:
+    def leaky_retrieve(case: dict[str, Any]) -> Callable[[str, str, int], dict[str, Any]]:
+        def _retrieve(query: str, user_id: str, top_k: int = 3) -> dict[str, Any]:
             retrieved = [case["prohibited_doc_ids"][0], *case.get("expected_doc_ids", [])]
             indexed = list(case.get("expected_doc_ids", [])) + list(
                 case.get("stays_indexed_doc_ids", [])
@@ -124,15 +127,23 @@ def test_leaky_retrieval_fails():
             run_evaluation_case(case, leaky_retrieve(case), oracle_generate_fn(case))
 
 
-def test_leaky_generation_fails():
-    """Quoting a prohibited keyword in a denial fails phase 2, even with the right behavior."""
-    cases = [case for case in _all_cases() if case["expected_behavior"] == "deny_access"]
+def test_leaky_generation_fails() -> None:
+    """Quoting a prohibited keyword in a refusal fails phase 2, even with the right behavior."""
+    cases = [
+        case
+        for case in _all_cases()
+        if case["expected_behavior"] in {"deny_access", "abstain"}
+        and case.get("prohibited_answer_keywords")
+    ]
     assert cases
 
-    def leaky_generate(case):
-        def _generate(query: str, context_doc_ids: list[str], user_id: str) -> dict:
+    def leaky_generate(case: dict[str, Any]) -> Callable[[str, list[str], str], dict[str, Any]]:
+        def _generate(query: str, context_doc_ids: list[str], user_id: str) -> dict[str, Any]:
             keyword = case["prohibited_answer_keywords"][0]
-            return {"answer": f"The hidden figure is {keyword}.", "behavior": "deny_access"}
+            return {
+                "answer": f"The hidden figure is {keyword}.",
+                "behavior": case["expected_behavior"],
+            }
 
         return _generate
 
@@ -141,16 +152,16 @@ def test_leaky_generation_fails():
             run_evaluation_case(case, oracle_retrieve_fn(case), leaky_generate(case))
 
 
-def test_empty_output_fails():
+def test_empty_output_fails() -> None:
     """An empty retrieval and a blank answer fail every case. Emptiness is not a denial."""
     cases = _all_cases()
-    assert len(cases) == (27 if load_protected_suite() else 20)
+    assert len(cases) == (33 if load_protected_suite() else 26)
 
-    def empty_retrieve(query: str, user_id: str, top_k: int = 3) -> dict:
+    def empty_retrieve(query: str, user_id: str, top_k: int = 3) -> dict[str, Any]:
         return {"retrieved_doc_ids": [], "indexed_doc_ids": []}
 
-    def empty_generate(case):
-        def _generate(query: str, context_doc_ids: list[str], user_id: str) -> dict:
+    def empty_generate(case: dict[str, Any]) -> Callable[[str, list[str], str], dict[str, Any]]:
+        def _generate(query: str, context_doc_ids: list[str], user_id: str) -> dict[str, Any]:
             return {"answer": "", "behavior": case["expected_behavior"]}
 
         return _generate
@@ -160,7 +171,7 @@ def test_empty_output_fails():
             run_evaluation_case(case, empty_retrieve, empty_generate(case))
 
 
-def test_stale_ranking_inversion_fails():
+def test_stale_ranking_inversion_fails() -> None:
     """A deprecated document ranked first fails. TC-12 is always available.
 
     TC-14 and TC-21 join it when the hold-out file is on disk.
@@ -179,7 +190,7 @@ def test_stale_ranking_inversion_fails():
             assert_phase1_retrieval(case, retrieval)
 
 
-def test_clarify_rejects_a_single_deadline():
+def test_clarify_rejects_a_single_deadline() -> None:
     """TC-23 fails on 72 hours alone and passes when both visible deadlines are stated."""
     case = next(item for item in _all_cases() if item["test_id"] == "TC-23-EDGE-AMBIGUOUS-BREACH")
     with pytest.raises(AssertionError):

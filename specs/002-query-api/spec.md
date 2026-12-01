@@ -2,7 +2,7 @@
 
 **Feature Branch**: `002-query-api`  
 **Created**: 2026-11-21  
-**Status**: Draft  
+**Status**: Completed  
 **Input**: User description: "Define the Governed Query Service and Enterprise Knowledge Runtime. The system must provide authenticated enterprise users with a natural language inquiry interface to search organizational policies, technical guides, and business procedures. It must enforce strict zero-trust access boundaries, ensuring callers only retrieve information permitted by their verified organizational groups while completely isolating archived documentation and preferring current policies over superseded ones. All generated answers must be strictly grounded in verified enterprise evidence, providing verifiable source citations and eliminating hallucinated claims. When evidence is unavailable or access is restricted, the service must execute deterministic refusal or abstention protocols without leaking confidential metadata. The service must deliver predictable low-latency responses, maintain complete auditability, and provide a stable, version-governed interface contract."
 
 ---

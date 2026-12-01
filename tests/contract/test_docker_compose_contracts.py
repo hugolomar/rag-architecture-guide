@@ -89,3 +89,26 @@ def test_compose_ingestion_env_vars_map_to_ingestion_config() -> None:
         f"map to IngestionConfig fields: {unmapped_keys}. "
         f"Available IngestionConfig fields: {sorted(valid_config_fields)}"
     )
+
+
+def test_compose_ingestion_and_api_share_collection_and_model() -> None:
+    """Assert ingestion and api services target the exact same Qdrant collection and model."""
+    compose_data = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
+    services = compose_data.get("services", {})
+
+    def _env_dict(service_name: str) -> dict[str, str]:
+        env_list = services.get(service_name, {}).get("environment", [])
+        result: dict[str, str] = {}
+        for item in env_list:
+            if isinstance(item, str) and "=" in item:
+                k, v = item.split("=", 1)
+                result[k.strip()] = v.strip()
+            elif isinstance(item, dict):
+                for k, v in item.items():
+                    result[str(k)] = str(v)
+        return result
+
+    ing_env = _env_dict("ingestion")
+    api_env = _env_dict("api")
+    assert ing_env.get("QDRANT_COLLECTION_NAME") == api_env.get("QDRANT_COLLECTION")
+    assert ing_env.get("DENSE_MODEL_NAME") == api_env.get("DENSE_MODEL_NAME")

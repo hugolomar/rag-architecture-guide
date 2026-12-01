@@ -4,6 +4,7 @@ Verifies distributed trace ID propagation, latency calculation, and sensitive
 credential scrubbing.
 """
 
+import json
 from collections.abc import Iterator
 
 import pytest
@@ -78,17 +79,42 @@ def telemetry_client() -> Iterator[TestClient]:
 # ==========================================
 
 
-def test_query_returns_valid_trace_id_and_latency(telemetry_client: TestClient) -> None:
-    """Verify trace_id is a 32-character hex string and latency_ms is non-negative."""
+def test_query_returns_valid_trace_id_and_latency(
+    telemetry_client: TestClient,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify active span trace_id, X-Request-ID propagation, audit log fields, and scrubbing."""
     response = telemetry_client.post(
         "/query",
-        headers={"Authorization": "Bearer secret-test-token-12345"},
+        headers={
+            "Authorization": "Bearer secret-test-token-12345",
+            "X-Request-ID": "req-audit-test-001",
+        },
         json={"query": "Test query for telemetry"},
     )
 
     assert response.status_code == 200
+    assert response.headers.get("X-Request-ID") == "req-audit-test-001"
+
     data = response.json()
     assert "trace_id" in data
     assert len(data["trace_id"]) == 32
     assert isinstance(data["latency_ms"], float)
     assert data["latency_ms"] >= 0.0
+
+    # Verify structured audit log emitted to stdout per FR-013 & Article 13
+    captured = capsys.readouterr()
+    log_lines = [line for line in captured.out.splitlines() if line.strip().startswith("{")]
+    assert log_lines, "Expected structured JSON audit log on stdout"
+    audit_record = json.loads(log_lines[-1])
+    assert audit_record["trace_id"] == data["trace_id"]
+    assert audit_record["request_id"] == "req-audit-test-001"
+    assert audit_record["user_id"] == "user-tel"
+    assert audit_record["groups"] == ["all-employees"]
+    assert audit_record["behavior"] == "ground_answer"
+    assert isinstance(audit_record["latency_ms"], float)
+    assert len(audit_record["span_id"]) == 16
+
+    # Ensure raw credentials and chunk body text never leak into stdout logs
+    assert "secret-test-token-12345" not in captured.out
+    assert "Telemetry sample." not in captured.out

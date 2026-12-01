@@ -25,13 +25,20 @@ HTTP schema, error semantics, operational limits, response payload shape, and id
 
 For a query request, orchestration runs in this order:
 
-1. Validate HTTP input.
-2. Resolve caller context from `user_id` (groups are not accepted from the caller).
-3. Build query vectors with ADR 0005 transforms.
-4. Retrieve evidence through `retrieve_fn(query, user_id, top_k=3)`.
-5. Generate through `generate_fn(query, context_doc_ids, user_id)` using only retrieved evidence.
+1. Validate HTTP input (`QueryRequest`).
+2. Authenticate the bearer token and resolve `CallerContext` (`user_id` and `groups`) via
+   `TokenValidatorPort` (groups are never accepted from the caller).
+3. Retrieve authorized evidence (`status` in `current`, `deprecated`, intersecting `allowed_groups`)
+   via `RetrievalPort` using ADR 0005 dual vectorization.
+4. Order `current` documents ahead of `deprecated` ones (preserving relative score order).
+5. Resolve the single mutually exclusive `behavior` deterministically via `resolve_behavior()`.
+6. If `behavior` is `deny_access`, `abstain`, or `clarify`, return the governed response with empty
+   citations immediately without calling the generative model.
+7. Otherwise (`ground_answer`), synthesize the grounded answer and citations via `GenerationPort`
+   using only the retrieved evidence.
 
-The evaluation harness calls retrieval/generation ports directly and does not go through HTTP.
+Evaluation suites bypass HTTP and exercise the production orchestrator directly using fixture
+identity catalogs and deterministic generation.
 
 ### 3) HTTP error semantics
 
@@ -69,6 +76,21 @@ The query response contract includes:
 - Deterministic evaluation suites remain direct port calls and use fixture identity catalogs; they
   do not require live HTTP authentication (ADR 0010).
 
+### 7) Behavior resolution and ambiguity detection
+
+- **Single domain authority:** Outcome classification (`ground_answer`, `deny_access`, `abstain`,
+  `clarify`) lives exclusively in the pure domain function `resolve_behavior()`
+  (`src/domain/governance.py`). HTTP routes, adapters, and evaluation fixtures never classify
+  outcomes independently.
+- **Zero-latency ambiguity detection:** `clarify` detection is an in-memory domain check over the
+  already-retrieved `top_k` authorized chunks (comparing relative scores among distinct `current`
+  documents against a configurable margin). It adds no extra retrieval round-trip and no
+  classifier LLM call inside the 10-second budget.
+- **Entitlement-level `deny_access`:** Consistent with ADR 0009, `deny_access` is reserved for
+  pre-retrieval service entitlement checks (retained in the contract for API stability and future
+  service-level access policies), while empty post-trimming retrieval resolves uniformly to
+  `abstain`.
+
 ## Rationale
 
 - A versioned OpenAPI file supports spec-driven development and multi-consumer governance.
@@ -76,6 +98,8 @@ The query response contract includes:
 - Business outcomes remain explicit without leaking authorization semantics into transport-level
   status codes.
 - Fixed limits and no route-level retries protect latency and cost envelopes.
+- Pure in-memory behavior resolution and ambiguity detection avoid extra network or LLM round-trips
+  inside the 10-second budget and short-circuit synthesis on refusals and clarifications.
 - Bearer-token identity supports realistic runtime auth while preserving deterministic suite runs
   outside the HTTP boundary.
 

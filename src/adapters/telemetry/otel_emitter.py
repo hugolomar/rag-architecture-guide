@@ -38,8 +38,20 @@ def mask_sensitive_data(message: str) -> str:
     return sanitized
 
 
+class _DynamicStdoutHandler(logging.StreamHandler[Any]):
+    """StreamHandler delegating dynamically to the active sys.stdout."""
+
+    @property
+    def stream(self) -> Any:
+        return sys.stdout
+
+    @stream.setter
+    def stream(self, value: Any) -> None:
+        pass
+
+
 class JsonLogFormatter(logging.Formatter):
-    """Newline-delimited JSON log formatter for batch stdout logging."""
+    """Newline-delimited JSON log formatter for batch and query stdout logging."""
 
     def __init__(self, run_id: str) -> None:
         super().__init__()
@@ -55,10 +67,23 @@ class JsonLogFormatter(logging.Formatter):
             "message": mask_sensitive_data(record.getMessage()),
         }
 
-        # Include extra attributes if passed
-        for key in ("doc_count", "chunks_indexed", "archived_count", "active_count"):
+        # Include extra correlation, batch, and audit attributes when present
+        for key in (
+            "doc_count",
+            "chunks_indexed",
+            "archived_count",
+            "active_count",
+            "trace_id",
+            "span_id",
+            "request_id",
+            "user_id",
+            "groups",
+            "behavior",
+            "latency_ms",
+        ):
             if hasattr(record, key):
-                log_entry[key] = getattr(record, key)
+                val = getattr(record, key)
+                log_entry[key] = mask_sensitive_data(val) if isinstance(val, str) else val
 
         return json.dumps(log_entry)
 
@@ -121,7 +146,7 @@ class TelemetryManager:
         self.logger.setLevel(getattr(logging, log_level.upper(), logging.INFO))
         self.logger.propagate = False
 
-        self._handler = logging.StreamHandler(sys.stdout)
+        self._handler = _DynamicStdoutHandler()
         self._handler.setFormatter(JsonLogFormatter(run_id=self.run_id))
         self.logger.addHandler(self._handler)
         self.is_shutdown: bool = False
@@ -131,6 +156,31 @@ class TelemetryManager:
         log_func = getattr(self.logger, level.lower(), self.logger.info)
         extra = {"stage": stage, **kwargs}
         log_func(message, extra=extra)
+
+    def log_audit(
+        self,
+        *,
+        trace_id: str,
+        span_id: str,
+        request_id: str,
+        user_id: str,
+        groups: list[str],
+        behavior: str,
+        latency_ms: float,
+    ) -> None:
+        """Emit an FR-013 / Article 13 structured query audit record without PII or body text."""
+        self.log(
+            "INFO",
+            f"Query executed with behavior={behavior}",
+            stage="query.audit",
+            trace_id=trace_id,
+            span_id=span_id,
+            request_id=request_id,
+            user_id=user_id,
+            groups=groups,
+            behavior=behavior,
+            latency_ms=latency_ms,
+        )
 
     def start_stage_span(self, stage_name: str) -> trace.Span:
         """Create and start a trace span for an ingestion pipeline stage."""

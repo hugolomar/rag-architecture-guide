@@ -62,14 +62,8 @@ warn_return_any = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["fastembed.*", "frontmatter.*", "yaml.*"]
+module = ["fastembed.*", "frontmatter.*", "yaml.*", "testcontainers.*"]
 ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = ["evals.*"]
-disallow_untyped_defs = false
-check_untyped_defs = false
-disallow_any_generics = false
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
@@ -86,7 +80,7 @@ markers = [
     "integration: Integration tests tier (adapters, real infrastructure via testcontainers, and I/O)",
 
     # --- 2. RAG Quality Gates & Evaluation Suites (evals/) ---
-    "dev: Development suite tests (14 cases)",
+    "dev: Development suite tests (20 cases)",
     "validation: Pull-request CI regression suite tests (6 cases)",
     "release_gate: Protected hold-out suite for release gating (7 cases)",
 

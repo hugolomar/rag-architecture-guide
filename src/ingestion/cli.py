@@ -38,6 +38,8 @@ def main() -> int:
             host=config.qdrant_host,
             port=config.qdrant_port,
             vector_size=embedder.dimension,
+            dense_model_name=embedder.dense_model_name,
+            sparse_model_name=embedder.sparse_model_name,
         )
         chunker = TablePreservingChunker()
 

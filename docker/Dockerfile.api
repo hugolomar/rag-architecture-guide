@@ -21,8 +21,9 @@ WORKDIR /app
 # Copy virtual environment directly from builder
 COPY --from=builder /build/.venv /app/.venv
 
-# Pre-cache FastEmbed ONNX models in runtime image to prevent startup downloads
-ENV PATH="/app/.venv/bin:$PATH"
+# Pre-cache FastEmbed ONNX models in persistent path to prevent startup downloads
+ENV PATH="/app/.venv/bin:$PATH" \
+    FASTEMBED_CACHE_PATH="/root/.cache/fastembed"
 RUN python -c "from fastembed import TextEmbedding, SparseTextEmbedding; TextEmbedding('BAAI/bge-large-en-v1.5'); TextEmbedding('BAAI/bge-small-en-v1.5'); SparseTextEmbedding('Qdrant/bm25')"
 
 # Create non-root user and setup home directory with cached model weights
@@ -36,18 +37,16 @@ COPY src /app/src
 
 # Switch to non-root execution
 USER appuser
-ENV HOME="/home/appuser"
+ENV HOME="/home/appuser" \
+    FASTEMBED_CACHE_PATH="/home/appuser/.cache/fastembed"
 
-# Default environment variables
+# Default environment variables aligned with APISettings
 ENV QDRANT_HOST=qdrant \
     QDRANT_PORT=6333 \
-    QDRANT_COLLECTION_NAME=governed_docs \
+    QDRANT_COLLECTION=governed_documents \
     DENSE_MODEL_NAME=BAAI/bge-small-en-v1.5 \
-    KEYCLOAK_URL=http://keycloak:8080 \
-    KEYCLOAK_REALM=master \
-    OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 \
-    OTEL_SERVICE_NAME=rag-api \
-    PORT=8000 \
+    OTLP_ENDPOINT=http://otel-collector:4317 \
+    SERVICE_NAME=rag-query-api \
     LOG_LEVEL=INFO \
     PYTHONUNBUFFERED=1
 

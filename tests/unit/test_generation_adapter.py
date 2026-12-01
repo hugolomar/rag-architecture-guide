@@ -173,3 +173,35 @@ def test_litellm_completion_call(
     assert result.behavior == BehaviorEnum.GROUND_ANSWER
     assert len(result.citations) == 2
     assert "awslogs-region" in result.answer
+
+
+@patch("litellm.completion")
+def test_litellm_completion_enforces_timeout_and_zero_retries(
+    mock_completion: MagicMock,
+    sample_evidence: list[RetrievedChunk],
+) -> None:
+    """Verify LiteLLM calls pass explicit timeout and num_retries=0 per FR-012."""
+    from src.adapters.generation.litellm_adapter import LiteLLMGenerationAdapter
+
+    mock_resp = MagicMock()
+    mock_resp.choices = [MagicMock(message=MagicMock(content="Answer text."))]
+    mock_completion.return_value = mock_resp
+
+    adapter = LiteLLMGenerationAdapter(model_name="gemini/gemini-1.5-flash", timeout=7.5)
+    adapter.generate(
+        query="What options configure awslogs?",
+        context=sample_evidence,
+        user_id="user-123",
+    )
+
+    _, kwargs = mock_completion.call_args
+    assert kwargs["timeout"] == 7.5
+    assert kwargs["num_retries"] == 0
+
+    mock_completion.side_effect = TimeoutError("Provider request timed out")
+    with pytest.raises(TimeoutError, match="timed out"):
+        adapter.generate(
+            query="What options configure awslogs?",
+            context=sample_evidence,
+            user_id="user-123",
+        )

@@ -1,13 +1,16 @@
 """Helper script to pre-compute and cache vectorized corpus points for hermetic evals.
 
 Uses the production batch ingestion pipeline and Qdrant storage adapter to index
-documents into an in-memory Qdrant client, then extracts points for evaluation caching.
+documents into an in-memory Qdrant client, then extracts points with a deterministic
+content + model + chunking hash for automatic cache invalidation.
 """
 
+import hashlib
 import json
 import logging
 import time
 from pathlib import Path
+from typing import Any
 
 from qdrant_client import QdrantClient
 
@@ -19,69 +22,138 @@ from src.ingestion.config import IngestionConfig
 from src.ingestion.pipeline import run_ingestion_pipeline
 
 CACHE_FILE = Path("artifacts/corpus_points.json")
+SPARSE_MODEL_NAME = "Qdrant/bm25"
+TARGET_CHUNK_TOKENS = 600
 logger = logging.getLogger(__name__)
 
 
-def main() -> None:
-    CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    if CACHE_FILE.exists():
-        logger.info("Cache file %s already exists.", CACHE_FILE)
-        return
+def compute_corpus_cache_hash(
+    config: IngestionConfig,
+    sparse_model_name: str = SPARSE_MODEL_NAME,
+    target_chunk_tokens: int = TARGET_CHUNK_TOKENS,
+) -> str:
+    """Compute a deterministic SHA-256 hash over corpus inputs and pipeline settings.
 
-    logger.info("Building cached corpus points for evals using production ingestion pipeline...")
-    t0 = time.time()
-    config = IngestionConfig(
+    Args:
+        config: Active ingestion configuration defining paths and dense model.
+        sparse_model_name: Sparse lexical model identifier.
+        target_chunk_tokens: Target chunk token budget used by the chunker.
+
+    Returns:
+        Hex-encoded SHA-256 digest invalidating stale caches when any input changes.
+    """
+    hasher = hashlib.sha256()
+    settings_payload = json.dumps(
+        {
+            "dense_model_name": config.dense_model_name,
+            "sparse_model_name": sparse_model_name,
+            "target_chunk_tokens": target_chunk_tokens,
+        },
+        sort_keys=True,
+    )
+    hasher.update(settings_payload.encode("utf-8"))
+
+    manifest_path = Path(config.rag_manifest_path)
+    if manifest_path.is_file():
+        hasher.update(manifest_path.read_bytes())
+
+    raw_dir = Path(config.rag_data_dir)
+    if raw_dir.is_dir():
+        for file_path in sorted(raw_dir.rglob("*.md")):
+            hasher.update(file_path.relative_to(raw_dir).as_posix().encode("utf-8"))
+            hasher.update(file_path.read_bytes())
+
+    return hasher.hexdigest()
+
+
+def _build_eval_config() -> IngestionConfig:
+    """Construct the canonical evaluation ingestion configuration."""
+    return IngestionConfig(
         dense_model_name="BAAI/bge-small-en-v1.5",
-        dense_vector_size=384,
         qdrant_collection_name="eval_corpus_cache",
     )
 
-    # 1. Instantiate domain ports and production adapters
+
+def build_or_load_corpus_points(
+    cache_file: Path = CACHE_FILE,
+    config: IngestionConfig | None = None,
+) -> list[dict[str, Any]]:
+    """Return fresh cached corpus points, rebuilding automatically if missing or stale.
+
+    Args:
+        cache_file: Destination path for serialized corpus points JSON.
+        config: Optional ingestion configuration override.
+
+    Returns:
+        List of serialized Qdrant point dicts matching the current corpus and model.
+    """
+    active_config = config or _build_eval_config()
+    expected_hash = compute_corpus_cache_hash(active_config)
+
+    if cache_file.is_file():
+        raw_payload: Any = json.loads(cache_file.read_text(encoding="utf-8"))
+        if isinstance(raw_payload, dict):
+            metadata = raw_payload.get("metadata", {})
+            points = raw_payload.get("points")
+            if (
+                isinstance(metadata, dict)
+                and isinstance(points, list)
+                and metadata.get("corpus_hash") == expected_hash
+                and metadata.get("dense_model_name") == active_config.dense_model_name
+                and metadata.get("sparse_model_name") == SPARSE_MODEL_NAME
+            ):
+                return list(points)
+
+    logger.info("Building cached corpus points for evals using production ingestion pipeline...")
+    t0 = time.time()
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+
     embedder = FastEmbedAdapter(
-        dense_model_name=config.dense_model_name,
-        sparse_model_name=config.sparse_model_name,
+        dense_model_name=active_config.dense_model_name,
+        sparse_model_name=SPARSE_MODEL_NAME,
+        batch_size=active_config.embedding_batch_size,
     )
     in_memory_client = QdrantClient(":memory:")
     storage = QdrantStorageAdapter(
-        vector_size=config.dense_vector_size,
+        vector_size=embedder.dimension,
         client=in_memory_client,
+        dense_model_name=embedder.dense_model_name,
+        sparse_model_name=embedder.sparse_model_name,
     )
-    chunker = TablePreservingChunker(
-        target_chunk_size=config.chunk_size,
-        chunk_overlap=config.chunk_overlap,
-    )
+    chunker = TablePreservingChunker(target_chunk_tokens=TARGET_CHUNK_TOKENS)
     telemetry = TelemetryManager(
-        service_name=config.otel_service_name,
-        log_level=config.log_level,
+        service_name=active_config.otel_service_name,
+        log_level=active_config.log_level,
     )
 
-    # 2. Run the production ingestion pipeline
-    result = run_ingestion_pipeline(
-        config=config,
-        embedder=embedder,
-        storage=storage,
-        chunker=chunker,
-        telemetry=telemetry,
-    )
-    logger.info("Ingestion pipeline summary: %s", result)
+    try:
+        result = run_ingestion_pipeline(
+            config=active_config,
+            embedder=embedder,
+            storage=storage,
+            chunker=chunker,
+            telemetry=telemetry,
+        )
+        logger.info("Ingestion pipeline summary: %s", result)
+    finally:
+        telemetry.flush_and_shutdown()
 
-    # 3. Extract points from in-memory collection and serialize to cache file
     scroll_res = in_memory_client.scroll(
-        collection_name=config.qdrant_collection_name,
+        collection_name=active_config.qdrant_collection_name,
         limit=1000,
         with_payload=True,
         with_vectors=True,
     )
-    points, _ = scroll_res
+    points_raw, _ = scroll_res
 
-    serialized = []
-    for idx, p in enumerate(points):
+    serialized: list[dict[str, Any]] = []
+    for idx, p in enumerate(points_raw):
         vectors = p.vector
         dense = vectors.get("dense") if isinstance(vectors, dict) else []
         sparse = vectors.get("sparse") if isinstance(vectors, dict) else None
 
-        sparse_indices = sparse.indices if sparse is not None else []
-        sparse_values = sparse.values if sparse is not None else []
+        sparse_indices = getattr(sparse, "indices", []) if sparse is not None else []
+        sparse_values = getattr(sparse, "values", []) if sparse is not None else []
 
         serialized.append(
             {
@@ -93,8 +165,24 @@ def main() -> None:
             }
         )
 
-    CACHE_FILE.write_text(json.dumps(serialized), encoding="utf-8")
-    logger.info("Cached %d points to %s in %.2fs.", len(serialized), CACHE_FILE, time.time() - t0)
+    envelope = {
+        "metadata": {
+            "corpus_hash": expected_hash,
+            "dense_model_name": active_config.dense_model_name,
+            "sparse_model_name": SPARSE_MODEL_NAME,
+            "dense_dimension": embedder.dimension,
+            "target_chunk_tokens": TARGET_CHUNK_TOKENS,
+        },
+        "points": serialized,
+    }
+    cache_file.write_text(json.dumps(envelope), encoding="utf-8")
+    logger.info("Cached %d points to %s in %.2fs.", len(serialized), cache_file, time.time() - t0)
+    return serialized
+
+
+def main() -> None:
+    """CLI entrypoint to pre-build or refresh the evaluation corpus cache."""
+    build_or_load_corpus_points()
 
 
 if __name__ == "__main__":

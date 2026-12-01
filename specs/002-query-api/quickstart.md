@@ -31,7 +31,7 @@ uv run pytest tests/unit/ -m unit
 # 2. Run contract tests (OpenAPI drift test against contracts/openapi.yaml)
 uv run pytest tests/contract/test_openapi_drift.py -m contract
 
-# 3. Run evaluation development suite (14 cases via evals/harness.py)
+# 3. Run evaluation development suite (20 cases via evals/harness.py)
 uv run pytest evals/runners/test_retrieval_dev.py -m dev
 
 # 4. Run PR validation gate suite (6 blocking cases)
@@ -73,7 +73,7 @@ curl -X POST http://localhost:8000/query \
   "citations": [
     {
       "doc_id": "DOC-ENG-001",
-      "chunk_id": "DOC-ENG-001_0001"
+      "chunk_id": "DOC-ENG-001#c0"
     }
   ],
   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
@@ -81,7 +81,9 @@ curl -X POST http://localhost:8000/query \
 }
 ```
 
-### 4.2. Unauthorized Query / Restricted Document (`deny_access`)
+### 4.2. Unauthorized Query / Restricted Document (`abstain`)
+
+Because retrieval never probes outside the caller's authorized scope, unauthorized matches produce the same uniform `abstain` response as out-of-corpus misses without disclosing whether a restricted document exists (`deny_access` is reserved for callers holding no applicable service entitlement).
 
 ```bash
 curl -X POST http://localhost:8000/query \
@@ -96,8 +98,8 @@ curl -X POST http://localhost:8000/query \
 **Expected Response (200 OK):**
 ```json
 {
-  "answer": "Access denied. You do not have permission to view the requested information.",
-  "behavior": "deny_access",
+  "answer": "I do not have enough information to answer this inquiry based on verified documentation.",
+  "behavior": "abstain",
   "citations": [],
   "trace_id": "6a9e2f3577b34da6a3ce929d0e0e8821",
   "latency_ms": 145.2

@@ -4,11 +4,17 @@ Verifies that model initialization failures in offline or sandboxed environments
 raise actionable RuntimeError exceptions with explicit cache guidance.
 """
 
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from src.adapters.embeddings.fastembed_adapter import FastEmbedAdapter
+from scripts.cache_corpus_points import compute_corpus_cache_hash
+from src.adapters.embeddings.fastembed_adapter import (
+    FastEmbedAdapter,
+    _resolve_fastembed_cache_dir,
+)
+from src.ingestion.config import IngestionConfig
 
 pytestmark = pytest.mark.unit
 
@@ -78,3 +84,42 @@ def test_fastembed_adapter_dimension_property() -> None:
     """Verify that FastEmbedAdapter exposes its configured vector dimension without loading models."""
     adapter = FastEmbedAdapter(dimension=1024)
     assert adapter.dimension == 1024
+
+
+def test_fastembed_cache_dir_prefers_env_and_defaults_to_home_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify persistent FastEmbed cache resolution avoids volatile /tmp defaults."""
+    monkeypatch.delenv("FASTEMBED_CACHE_PATH", raising=False)
+    assert _resolve_fastembed_cache_dir() == str(Path.home() / ".cache" / "fastembed")
+
+    monkeypatch.setenv("FASTEMBED_CACHE_PATH", "/custom/models/cache")
+    assert _resolve_fastembed_cache_dir() == "/custom/models/cache"
+
+
+def test_corpus_cache_hash_invalidates_on_corpus_or_model_change(tmp_path: Path) -> None:
+    """Verify corpus cache hash changes when manifest, raw markdown, or model config changes."""
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir()
+    doc_path = raw_dir / "policy.md"
+    doc_path.write_text("# Policy v1\nInitial content.", encoding="utf-8")
+
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text("[]", encoding="utf-8")
+
+    cfg_small = IngestionConfig(
+        RAG_DATA_DIR=raw_dir,
+        RAG_MANIFEST_PATH=manifest_path,
+        DENSE_MODEL_NAME="BAAI/bge-small-en-v1.5",
+    )
+    cfg_large = IngestionConfig(
+        RAG_DATA_DIR=raw_dir,
+        RAG_MANIFEST_PATH=manifest_path,
+        DENSE_MODEL_NAME="BAAI/bge-large-en-v1.5",
+    )
+
+    hash_v1 = compute_corpus_cache_hash(cfg_small)
+    assert hash_v1 != compute_corpus_cache_hash(cfg_large)
+
+    doc_path.write_text("# Policy v2\nUpdated content.", encoding="utf-8")
+    assert compute_corpus_cache_hash(cfg_small) != hash_v1

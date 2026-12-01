@@ -35,6 +35,46 @@ class QdrantRetrievalAdapter(RetrievalPort):
         self.client = client
         self.embedder = embedder
         self.collection_name = collection_name
+        self._parity_verified = False
+
+    def verify_collection_compatibility(self) -> None:
+        """Verify collection existence, dimension, and embedding model identity (Article 10).
+
+        Raises:
+            RetrievalProviderError: When the collection is missing, unreachable,
+                or its recorded vector dimension / embedding model identity does not
+                match the active query embedder.
+        """
+        try:
+            info = self.client.get_collection(self.collection_name)
+        except Exception as exc:
+            raise RetrievalProviderError(
+                f"Failed to verify collection '{self.collection_name}': {exc}"
+            ) from exc
+
+        vectors = info.config.params.vectors
+        if isinstance(vectors, dict) and "dense" in vectors:
+            collection_dim = vectors["dense"].size
+            if collection_dim != self.embedder.dimension:
+                raise RetrievalProviderError(
+                    f"Collection '{self.collection_name}' dense dimension mismatch: "
+                    f"collection has {collection_dim}, query embedder produces {self.embedder.dimension}."
+                )
+
+        metadata = info.config.metadata or {}
+        collection_dense = metadata.get("dense_model_name")
+        collection_sparse = metadata.get("sparse_model_name")
+        if (
+            collection_dense != self.embedder.dense_model_name
+            or collection_sparse != self.embedder.sparse_model_name
+        ):
+            raise RetrievalProviderError(
+                f"Collection '{self.collection_name}' embedding model mismatch: "
+                f"collection uses ({collection_dense}, {collection_sparse}), "
+                f"query embedder uses ({self.embedder.dense_model_name}, {self.embedder.sparse_model_name})."
+            )
+
+        self._parity_verified = True
 
     def retrieve(
         self,
@@ -56,6 +96,9 @@ class QdrantRetrievalAdapter(RetrievalPort):
         Returns:
             List of authorized RetrievedChunk objects ordered by relevance.
         """
+        if not self._parity_verified:
+            self.verify_collection_compatibility()
+
         if not caller_groups:
             return []
 

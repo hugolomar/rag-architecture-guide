@@ -21,19 +21,20 @@ WORKDIR /app
 # Copy virtual environment directly from builder
 COPY --from=builder /build/.venv /app/.venv
 
-# Pre-cache FastEmbed ONNX models in runtime image to prevent startup downloads
-ENV PATH="/app/.venv/bin:$PATH"
+# Pre-cache FastEmbed ONNX models in persistent path to prevent startup downloads
+ENV PATH="/app/.venv/bin:$PATH" \
+    FASTEMBED_CACHE_PATH="/root/.cache/fastembed"
 RUN python -c "from fastembed import TextEmbedding, SparseTextEmbedding; TextEmbedding('BAAI/bge-large-en-v1.5'); TextEmbedding('BAAI/bge-small-en-v1.5'); SparseTextEmbedding('Qdrant/bm25')"
 
 # Copy application source code
 COPY src /app/src
 
-# Default environment variables per contracts/ingestion-cli.md
+# Default environment variables aligned with IngestionConfig and docker-compose.yml
 ENV RAG_DATA_DIR=/app/data/raw \
     RAG_MANIFEST_PATH=/app/data/manifest.json \
     QDRANT_HOST=qdrant \
     QDRANT_PORT=6333 \
-    QDRANT_COLLECTION_NAME=governed_docs \
+    QDRANT_COLLECTION_NAME=governed_documents \
     DENSE_MODEL_NAME=BAAI/bge-small-en-v1.5 \
     EMBEDDING_BATCH_SIZE=32 \
     OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 \
@@ -43,4 +44,3 @@ ENV RAG_DATA_DIR=/app/data/raw \
 
 # Execute directly with the environment's python (never uv run in production)
 ENTRYPOINT ["python", "-m", "src.ingestion.cli"]
-

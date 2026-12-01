@@ -5,12 +5,22 @@ Generates dual representations for hybrid search:
 - Sparse: Qdrant/bm25 (lexical token weights)
 """
 
+import os
 from collections.abc import Sequence
+from pathlib import Path
 
 from fastembed import SparseTextEmbedding, TextEmbedding
 
 from src.domain.models import GovernedChunk, VectorizedChunk
 from src.domain.ports.embeddings import EmbedderPort
+
+
+def _resolve_fastembed_cache_dir() -> str:
+    """Resolve persistent FastEmbed cache directory from environment or user home."""
+    configured = os.getenv("FASTEMBED_CACHE_PATH", "").strip()
+    if configured:
+        return configured
+    return str(Path.home() / ".cache" / "fastembed")
 
 
 class FastEmbedAdapter(EmbedderPort):
@@ -33,14 +43,25 @@ class FastEmbedAdapter(EmbedderPort):
                 peak process memory below 1.2 GB and prevent CPU cache thrashing on 1024-dim
                 transformer models (FastEmbed's default of 256 spikes RAM beyond 13 GB on CPU).
         """
-        self.dense_model_name = dense_model_name
-        self.sparse_model_name = sparse_model_name
+        self._dense_model_name = dense_model_name
+        self._sparse_model_name = sparse_model_name
         self._dimension = (
             dimension if dimension is not None else self._resolve_dimension(dense_model_name)
         )
         self.batch_size = batch_size
+        self._cache_dir = _resolve_fastembed_cache_dir()
         self._dense_model: TextEmbedding | None = None
         self._sparse_model: SparseTextEmbedding | None = None
+
+    @property
+    def dense_model_name(self) -> str:
+        """Identifier of the configured dense ONNX embedding model."""
+        return self._dense_model_name
+
+    @property
+    def sparse_model_name(self) -> str:
+        """Identifier of the configured sparse BM25 embedding model."""
+        return self._sparse_model_name
 
     @staticmethod
     def _resolve_dimension(model_name: str, fallback: int = 1024) -> int:
@@ -65,7 +86,7 @@ class FastEmbedAdapter(EmbedderPort):
             try:
                 self._dense_model = TextEmbedding(
                     model_name=self.dense_model_name,
-                    cache_dir="/tmp/fastembed_cache",
+                    cache_dir=self._cache_dir,
                 )
             except Exception as exc:
                 raise RuntimeError(
@@ -82,7 +103,7 @@ class FastEmbedAdapter(EmbedderPort):
             try:
                 self._sparse_model = SparseTextEmbedding(
                     model_name=self.sparse_model_name,
-                    cache_dir="/tmp/fastembed_cache",
+                    cache_dir=self._cache_dir,
                 )
             except Exception as exc:
                 raise RuntimeError(

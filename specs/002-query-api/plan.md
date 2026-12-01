@@ -66,7 +66,7 @@ Retrieval is never executed outside the caller's authorized scope, so per-docume
 | **Article 6 (Single dependency authority)** | **PASS** | Dependencies managed exclusively through `pyproject.toml` and locked in `uv.lock`. |
 | **Article 7 (Zero-Trust & Deterministic Trimming)** | **PASS** | Identity resolved from OIDC token claims (`sub`, `groups`). Qdrant filters by `allowed_groups` and excludes `archived` before generation; retrieval is never executed outside the caller's authorized scope, including for outcome classification. Context isolated in delimiters against prompt injection. |
 | **Article 8 (Secrets stay out of the tree)** | **PASS** | All API keys and tokens injected via environment variables; bearer tokens and credentials redacted from logs and traces. |
-| **Article 9 (The suites are the specification)** | **PASS** | Evaluation runners exercise the production composition root; the harness wiring holds no per-case logic. `dev_set` drives iteration, `val_set` is the blocking gate and is never used for tuning. Zero-leak gate: any prohibited document or keyword is a hard failure. Responses strictly adhere to 4 behaviors. |
+| **Article 9 (Evaluation governance and behavioral contract)** | **PASS** | Evaluation runners exercise the production composition root; the harness wiring holds no per-case logic. `dev_set` drives iteration, `val_set` is the blocking gate and is never used for tuning. Zero-leak gate: any prohibited document or keyword is a hard failure. Responses strictly adhere to 4 behaviors. |
 | **Article 10 (Dual written-token and semantic retrieval)** | **PASS** | Dense (`bge-small`) and sparse (`bm25`) vectorization reused from FastEmbed adapter matching ingestion representations. Model identity is recorded with the collection and verified at startup. |
 | **Article 11 (Testing pyramid and test-first development)** | **PASS** | Complete testing pyramid: unit tests (isolated logic), contract tests (OpenAPI drift), integration tests against real Qdrant via testcontainers, and evaluation runner tests. |
 | **Article 12 (Executable architecture and quality gates)** | **PASS** | `import-linter` contracts cover the domain, orchestration, and API layers. OpenAPI drift and behavior-resolution contract tests block the merge. |
@@ -162,7 +162,7 @@ tests/
 evals/
 ├── conftest.py                      # Wires the suites to the production composition root (no per-case logic)
 └── runners/
-    ├── test_retrieval_dev.py        # Local development suite (14 cases)
+    ├── test_retrieval_dev.py        # Local development suite (20 cases)
     └── test_regression_val.py       # Blocking PR gate suite (6 cases)
 
 docker/

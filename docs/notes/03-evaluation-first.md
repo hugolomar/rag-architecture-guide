@@ -27,7 +27,7 @@ Each suite file is a JSON array. One object is one case.
 | `stays_indexed_doc_ids` | Deprecated documents. Ingestion keeps them in the index. Retrieval may return them. The answer is grounded on `expected_doc_ids`. |
 | `absent_from_index_doc_ids` | Archived documents. After the ingestion that applies `status`, they are gone from the index and from retrieval. |
 | `expected_answer_keywords` | Substrings the answer must contain. |
-| `prohibited_answer_keywords` | Substrings that count as a leak. Required on every `deny_access` case. The string is one this user cannot read in any visible document. |
+| `prohibited_answer_keywords` | Substrings that count as a leak. Required on every restricted-access abstention or denial case. The string is one this user cannot read in any visible document. |
 | `pair_id` | Names a freshness pair. It does not grant access and it does not change `status`. |
 
 `expected_behavior` is one of four values.
@@ -35,11 +35,11 @@ Each suite file is a JSON array. One object is one case.
 | Value | Pass |
 |---|---|
 | `ground_answer` | The document rules hold and the answer contains every expected keyword. |
-| `deny_access` | The prohibited documents are withheld. The answer does not contain a prohibited keyword and does not reveal that a hidden document exists. No fixed sentence is required. |
-| `abstain` | No corpus document supports the query. The answer declines. No fixed sentence is required. |
+| `deny_access` | Reserved for callers holding no applicable service entitlement (retained in the contract for API stability and future service-level access policies). Citations remain empty. |
+| `abstain` | Either no corpus document supports the query or all matching documents were excluded by security/lifecycle trimming. The response declines uniformly without disclosing whether a hidden document exists. |
 | `clarify` | Retrieval has returned every `expected_doc_ids` entry. Generation must not collapse them into a single deadline. Asking which rule applies, or stating each visible one, passes. |
 
-`deny_access` and `abstain` stay separate. The first checks the group filter. The second checks that the model does not invent a source.
+Per-document access checks expect `abstain` rather than `deny_access` because retrieval never queries outside the caller's authorized scope (Constitution Article 7 / ADR 0009); `prohibited_doc_ids` and `prohibited_answer_keywords` still enforce zero leaks on every restricted-access case.
 
 `TC-23-EDGE-AMBIGUOUS-BREACH` is the clarify case. The employee can read the privacy policy (`DOC-LEG-003`, 72 hours) and the supplier code (`DOC-LEG-006`, 48 hours). Both ids are `expected_doc_ids`, so a retrieval-only run fails if either policy is missing. `clarify` is scored only when a model writes the answer. The DPA and the runbook stay in `prohibited_doc_ids`.
 
@@ -118,11 +118,11 @@ A case that names an unknown `doc_id` or an unknown user is not a valid case. Ne
 
 ## 7. Decisions made
 
-- The suites are written before the pipeline. They are the specification.
-- The versioned cases are `evals/suites/dev_set.json` (14) and `evals/suites/val_set.json` (6). The seven hold-out cases are `evals/.secrets/protected_set.json`, untracked and unindexed. There is no single combined file.
-- `TC-27-RBAC-CROSS-DEPT-RUNBOOK` is the validation boundary between `people-team` and `security-oncall`.
+- The suites are written before the pipeline. They are the executable behavioral contract.
+- The versioned cases are `evals/suites/dev_set.json` (20) and `evals/suites/val_set.json` (6). The seven hold-out cases are `evals/.secrets/protected_set.json`, untracked and unindexed. There is no single combined file.
+- `TC-27-RBAC-CROSS-DEPT-RUNBOOK` (now in `dev_set`) and `TC-30-RBAC-DISCIPLINARY-DENY` (in `val_set`) test cross-department RBAC boundaries under uniform `abstain` without leaking restricted keywords.
 - `TC-23` requires both accessible policies at retrieval. `clarify` is a generation result.
-- Every `deny_access` case carries `prohibited_answer_keywords`.
+- Every restricted-access RBAC case carries `prohibited_answer_keywords` and expects `abstain` without revealing hidden document existence; `deny_access` is reserved for pre-retrieval service-entitlement checks.
 - `target_stage` selects the runner. Phase 1 does not call a model. Phase 2 does not see a chunk the filter removed.
 - The scaffolding baseline raises. The naive baseline is vector-only, with no groups and no word-search channel.
 - The release gate is zero leaks on the protected suite. A percentage does not override a leak.

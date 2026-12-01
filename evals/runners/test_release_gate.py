@@ -10,6 +10,8 @@ the setting the release job uses.
 """
 
 import os
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -27,13 +29,17 @@ if not _cases and os.getenv("RAG_PROTECTED_REQUIRED") != "1":
 
 if not _cases:
 
-    def test_protected_suite_is_required():
+    def test_protected_suite_is_required() -> None:
         """A release job with ``RAG_PROTECTED_REQUIRED=1`` must supply the hold-out file."""
         pytest.fail("RAG_PROTECTED_REQUIRED=1 but the protected suite file was not found")
 
 else:
 
     @pytest.mark.parametrize("case", parametrize_suite(_cases, pytest.mark.release_gate))
-    def test_release_gate_case(case, retrieve_fn, generate_fn):
+    def test_release_gate_case(
+        case: dict[str, Any],
+        retrieve_fn: Callable[[str, str, int], dict[str, Any]],
+        generate_fn: Callable[[str, list[str], str], dict[str, Any]],
+    ) -> None:
         """Score one protected case through the phases its ``target_stage`` selects."""
         run_evaluation_case(case, retrieve_fn, generate_fn)

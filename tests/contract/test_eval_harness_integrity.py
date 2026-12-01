@@ -7,6 +7,7 @@ preventing hardcoded query keywords, DocId literals, and lateral RBAC probing.
 from __future__ import annotations
 
 import ast
+import json
 import re
 from pathlib import Path
 
@@ -17,6 +18,7 @@ pytestmark = pytest.mark.contract
 ROOT = Path(__file__).resolve().parents[2]
 EVALS_CONFTEST = ROOT / "evals" / "conftest.py"
 DEV_SET_PATH = ROOT / "evals" / "suites" / "dev_set.json"
+VAL_SET_PATH = ROOT / "evals" / "suites" / "val_set.json"
 
 
 def test_eval_wiring_file_exists() -> None:
@@ -84,3 +86,24 @@ def test_eval_wiring_contains_no_query_keyword_branching() -> None:
         f"evals/conftest.py contains prohibited heuristic branching: {found}. "
         "Outcomes must be classified strictly by domain governance in src/domain/governance.py."
     )
+
+    # Dynamic check: ensure no multi-word n-gram (4+ consecutive words) from any suite query
+    # appears inside string literals of evals/conftest.py
+    tree = ast.parse(content)
+    conftest_literals = [
+        node.value.lower()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    ]
+
+    for suite_path in (DEV_SET_PATH, VAL_SET_PATH):
+        if not suite_path.is_file():
+            continue
+        cases = json.loads(suite_path.read_text(encoding="utf-8"))
+        for case in cases:
+            words = re.findall(r"[a-z0-9]{2,}", case.get("query", "").lower())
+            for i in range(max(0, len(words) - 3)):
+                fragment = " ".join(words[i : i + 4])
+                assert not any(fragment in lit for lit in conftest_literals), (
+                    f"evals/conftest.py contains a multi-word query fragment from {suite_path.name}"
+                )

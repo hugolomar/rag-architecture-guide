@@ -34,6 +34,14 @@ class InMemoryEmbedder(EmbedderPort):
     """Deterministic in-memory embedding adapter double for unit tests."""
 
     @property
+    def dense_model_name(self) -> str:
+        return "in-memory-dense"
+
+    @property
+    def sparse_model_name(self) -> str:
+        return "in-memory-sparse"
+
+    @property
     def dimension(self) -> int:
         return 128
 

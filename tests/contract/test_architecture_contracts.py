@@ -13,9 +13,16 @@ from abc import ABC
 
 import pytest
 
+from src.adapters.auth.oidc_validator import OIDCValidatorAdapter
 from src.adapters.embeddings.fastembed_adapter import FastEmbedAdapter
+from src.adapters.generation.litellm_adapter import LiteLLMGenerationAdapter
+from src.adapters.generation.mock_adapter import MockGenerationAdapter
+from src.adapters.retrieval.qdrant_retrieval import QdrantRetrievalAdapter
 from src.adapters.storage.qdrant_adapter import QdrantStorageAdapter
 from src.domain.ports.embeddings import EmbedderPort
+from src.domain.ports.generation import GenerationPort
+from src.domain.ports.identity import TokenValidatorPort
+from src.domain.ports.retrieval import RetrievalPort
 from src.domain.ports.storage import ChunkStorageWriterPort
 
 pytestmark = pytest.mark.contract
@@ -31,6 +38,9 @@ pytestmark = pytest.mark.contract
     [
         EmbedderPort,
         ChunkStorageWriterPort,
+        TokenValidatorPort,
+        RetrievalPort,
+        GenerationPort,
     ],
 )
 def test_behavioral_ports_are_abstract_classes(port: type) -> None:
@@ -51,6 +61,10 @@ def test_behavioral_ports_are_abstract_classes(port: type) -> None:
     [
         (FastEmbedAdapter, EmbedderPort),
         (QdrantStorageAdapter, ChunkStorageWriterPort),
+        (OIDCValidatorAdapter, TokenValidatorPort),
+        (QdrantRetrievalAdapter, RetrievalPort),
+        (LiteLLMGenerationAdapter, GenerationPort),
+        (MockGenerationAdapter, GenerationPort),
     ],
 )
 def test_concrete_adapters_inherit_from_domain_ports(adapter_cls: type, port_cls: type) -> None:

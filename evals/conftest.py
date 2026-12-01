@@ -14,9 +14,11 @@ from typing import Any
 import pytest
 from qdrant_client import QdrantClient, models
 
+from scripts.cache_corpus_points import build_or_load_corpus_points
 from src.adapters.embeddings.fastembed_adapter import FastEmbedAdapter
 from src.adapters.generation.mock_adapter import MockGenerationAdapter
 from src.adapters.retrieval.qdrant_retrieval import QdrantRetrievalAdapter
+from src.adapters.storage.qdrant_adapter import QdrantStorageAdapter
 from src.domain.enums import IdPGroup
 from src.domain.ports.identity import TokenValidatorPort
 from src.domain.queries import CallerContext, RetrievedChunk
@@ -41,25 +43,24 @@ def users_map() -> dict[str, set[IdPGroup]]:
 
 @pytest.fixture(scope="session")
 def cached_points() -> list[dict[str, Any]]:
-    """Load pre-cached vectorized points.
+    """Load pre-cached vectorized points, rebuilding automatically if missing or stale.
 
     Returns:
         List of serialized point dictionaries including vectors and payloads.
-
-    Raises:
-        FileNotFoundError: If artifacts/corpus_points.json does not exist.
     """
-    if not CACHE_FILE.exists():
-        raise FileNotFoundError(f"Missing {CACHE_FILE}. Run scripts/cache_corpus_points.py first.")
-    return json.loads(CACHE_FILE.read_text(encoding="utf-8"))
+    return build_or_load_corpus_points(CACHE_FILE)
 
 
 @pytest.fixture(scope="session")
-def qdrant_eval_client(cached_points: list[dict[str, Any]]) -> tuple[QdrantClient, list[str]]:
+def qdrant_eval_client(
+    cached_points: list[dict[str, Any]],
+    eval_embedder: FastEmbedAdapter,
+) -> tuple[QdrantClient, list[str]]:
     """Session-scoped in-memory Qdrant client populated with cached points.
 
     Args:
         cached_points: Pre-computed vector points.
+        eval_embedder: Session-scoped embedder providing model identity.
 
     Returns:
         Tuple of (QdrantClient, all_indexed_doc_ids).
@@ -67,29 +68,13 @@ def qdrant_eval_client(cached_points: list[dict[str, Any]]) -> tuple[QdrantClien
     client = QdrantClient(location=":memory:")
     dense_dim = len(cached_points[0]["dense_vector"])
 
-    client.create_collection(
-        collection_name=COLLECTION_NAME,
-        vectors_config={
-            "dense": models.VectorParams(
-                size=dense_dim,
-                distance=models.Distance.COSINE,
-            )
-        },
-        sparse_vectors_config={
-            "sparse": models.SparseVectorParams(index=models.SparseIndexParams(on_disk=False))
-        },
+    storage = QdrantStorageAdapter(
+        client=client,
+        vector_size=dense_dim,
+        dense_model_name=eval_embedder.dense_model_name,
+        sparse_model_name=eval_embedder.sparse_model_name,
     )
-
-    client.create_payload_index(
-        collection_name=COLLECTION_NAME,
-        field_name="allowed_groups",
-        field_schema=models.PayloadSchemaType.KEYWORD,
-    )
-    client.create_payload_index(
-        collection_name=COLLECTION_NAME,
-        field_name="status",
-        field_schema=models.PayloadSchemaType.KEYWORD,
-    )
+    storage.ensure_collection(COLLECTION_NAME)
 
     points = [
         models.PointStruct(

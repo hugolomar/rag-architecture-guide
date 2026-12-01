@@ -25,10 +25,10 @@ from src.orchestration.query_orchestrator import QueryOrchestrator
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Manage application startup and graceful shutdown with telemetry flush."""
     settings = APISettings()
-    telemetry_manager = TelemetryManager(
-        service_name=settings.service_name,
-    )
-    app.state.telemetry_manager = telemetry_manager
+    telemetry_manager: TelemetryManager | None = getattr(app.state, "telemetry_manager", None)
+    if telemetry_manager is None or telemetry_manager.is_shutdown:
+        telemetry_manager = TelemetryManager(service_name=settings.service_name)
+        app.state.telemetry_manager = telemetry_manager
 
     # Initialize singletons on startup to prevent per-request reloading
     if settings.qdrant_in_memory:
@@ -48,13 +48,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         embedder=embedder,
         collection_name=settings.qdrant_collection,
     )
+    if not settings.qdrant_in_memory and qdrant_client.collection_exists(
+        settings.qdrant_collection
+    ):
+        retriever.verify_collection_compatibility()
     app.state.retriever = retriever
 
     generator: GenerationPort
     if settings.use_mock_generation:
         generator = MockGenerationAdapter()
     else:
-        generator = LiteLLMGenerationAdapter(model_name=settings.llm_model_name)
+        generator = LiteLLMGenerationAdapter(
+            model_name=settings.llm_model_name,
+            timeout=settings.timeout_budget_seconds,
+        )
     app.state.generator = generator
 
     token_validator = OIDCValidatorAdapter(
@@ -85,6 +92,7 @@ def create_app() -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
+    app.state.telemetry_manager = TelemetryManager(service_name=APISettings().service_name)
 
     @app.middleware("http")
     async def correlation_and_scrubbing_middleware(

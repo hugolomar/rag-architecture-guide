@@ -32,3 +32,6 @@ jobs:
 
       - name: Run Quality Gates (scripts/check.sh)
         run: bash scripts/check.sh
+
+      - name: Run Integration Tests (Real Qdrant via Testcontainers)
+        run: uv run pytest tests/integration

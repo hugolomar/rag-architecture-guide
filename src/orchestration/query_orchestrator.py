@@ -11,7 +11,7 @@ from src.domain.governance import resolve_behavior
 from src.domain.ports.generation import GenerationPort
 from src.domain.ports.identity import TokenValidatorPort
 from src.domain.ports.retrieval import RetrievalPort
-from src.domain.queries import GenerationResult
+from src.domain.queries import CallerContext, GenerationResult
 
 
 class QueryOrchestrator:
@@ -53,6 +53,32 @@ class QueryOrchestrator:
         Raises:
             AuthenticationError: When bearer token validation fails.
         """
+        result, _ = self.execute_with_context(
+            query=query,
+            bearer_token=bearer_token,
+            top_k=top_k,
+        )
+        return result
+
+    def execute_with_context(
+        self,
+        query: str,
+        bearer_token: str,
+        top_k: int = 3,
+    ) -> tuple[GenerationResult, CallerContext]:
+        """Execute the governed query pipeline and return both result and verified context.
+
+        Args:
+            query: Natural language inquiry.
+            bearer_token: Encoded authorization bearer token.
+            top_k: Maximum candidate chunks to retrieve.
+
+        Returns:
+            Tuple of (GenerationResult, CallerContext) for audit correlation.
+
+        Raises:
+            AuthenticationError: When bearer token validation fails.
+        """
         # 1. Authoritative Identity Resolution
         caller_context = self.token_validator.validate_token(bearer_token)
         caller_entitled = len(caller_context.groups) > 0
@@ -80,24 +106,33 @@ class QueryOrchestrator:
         )
 
         if behavior == BehaviorEnum.DENY_ACCESS:
-            return GenerationResult(
-                answer="Access denied: you do not hold an applicable entitlement for this service.",
-                behavior=BehaviorEnum.DENY_ACCESS,
-                citations=[],
+            return (
+                GenerationResult(
+                    answer="Access denied: you do not hold an applicable entitlement for this service.",
+                    behavior=BehaviorEnum.DENY_ACCESS,
+                    citations=[],
+                ),
+                caller_context,
             )
 
         if behavior == BehaviorEnum.ABSTAIN:
-            return GenerationResult(
-                answer="I do not have enough information to answer this inquiry based on verified documentation.",
-                behavior=BehaviorEnum.ABSTAIN,
-                citations=[],
+            return (
+                GenerationResult(
+                    answer="I do not have enough information to answer this inquiry based on verified documentation.",
+                    behavior=BehaviorEnum.ABSTAIN,
+                    citations=[],
+                ),
+                caller_context,
             )
 
         if behavior == BehaviorEnum.CLARIFY:
-            return GenerationResult(
-                answer="Multiple conflicting active policies exist for this topic. Which notification are you inquiring about?",
-                behavior=BehaviorEnum.CLARIFY,
-                citations=[],
+            return (
+                GenerationResult(
+                    answer="Multiple conflicting active policies exist for this topic. Which notification are you inquiring about?",
+                    behavior=BehaviorEnum.CLARIFY,
+                    citations=[],
+                ),
+                caller_context,
             )
 
         # 5. Evidence-Grounded Generative Answering (GROUND_ANSWER)
@@ -107,4 +142,4 @@ class QueryOrchestrator:
             user_id=caller_context.user_id,
         )
 
-        return generation_result
+        return generation_result, caller_context

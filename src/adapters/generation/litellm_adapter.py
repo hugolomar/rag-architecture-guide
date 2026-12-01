@@ -23,15 +23,18 @@ class LiteLLMGenerationAdapter(GenerationPort):
         self,
         model_name: str = "gemini/gemini-1.5-flash",
         temperature: float = 0.0,
+        timeout: float = 10.0,
     ) -> None:
         """Initialize the LiteLLM adapter.
 
         Args:
             model_name: Target model identifier formatted for LiteLLM.
             temperature: Sampling temperature (default 0.0 for deterministic grounding).
+            timeout: Request timeout in seconds passed directly to LiteLLM.
         """
         self.model_name = model_name
         self.temperature = temperature
+        self.timeout = timeout
 
     def build_prompt(self, query: str, context: list[RetrievedChunk]) -> str:
         """Construct the prompt isolating evidence text within protective boundaries.
@@ -115,9 +118,15 @@ class LiteLLMGenerationAdapter(GenerationPort):
                 model=self.model_name,
                 messages=messages,
                 temperature=self.temperature,
+                timeout=self.timeout,
+                num_retries=0,
             )
             answer_text = str(response.choices[0].message.content)
+        except TimeoutError:
+            raise
         except Exception as exc:
+            if type(exc).__name__ == "Timeout":
+                raise TimeoutError(f"Upstream model gateway timed out: {exc}") from exc
             raise GenerationProviderError(f"Upstream model gateway failure: {exc}") from exc
 
         citations = [Citation(doc_id=chunk.doc_id, chunk_id=chunk.chunk_id) for chunk in context]
