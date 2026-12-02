@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   quality-gate:
-    name: Stage A Quality Gate
+    name: Stage A & Validation Gate
     runs-on: ubuntu-latest
 
     steps:
@@ -35,3 +35,18 @@ jobs:
 
       - name: Run Integration Tests (Real Qdrant via Testcontainers)
         run: uv run pytest tests/integration
+
+      - name: Cache FastEmbed Evaluation Models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/fastembed
+          key: fastembed-eval-${{ runner.os }}-bge-small-en-v1.5-bm25
+
+      - name: Warm Up Evaluation Embedding Models
+        run: |
+          export FASTEMBED_CACHE_PATH="${HOME}/.cache/fastembed"
+          mkdir -p "${FASTEMBED_CACHE_PATH}"
+          uv run python -c "from fastembed import TextEmbedding, SparseTextEmbedding; TextEmbedding('BAAI/bge-small-en-v1.5', cache_dir='${FASTEMBED_CACHE_PATH}'); SparseTextEmbedding('Qdrant/bm25', cache_dir='${FASTEMBED_CACHE_PATH}')"
+
+      - name: Run Harness Selfcheck & Blocking PR Validation Suite (val_set)
+        run: uv run pytest evals/test_harness_selfcheck.py evals/runners/test_regression_val.py
