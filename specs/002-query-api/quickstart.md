@@ -1,7 +1,7 @@
 # Quickstart Guide: Governed Query API and RAG Runtime
 
 **Feature**: `002-query-api`  
-**Date**: 2026-11-21  
+**Date**: 2026-12-02  
 **Status**: Ready  
 
 ---
@@ -14,7 +14,7 @@ Ensure the virtual environment is locked and required dependencies are installed
 # Verify environment and dependencies
 uv sync
 
-# Ensure offline embedding models are cached locally
+# Ensure offline embedding models are cached locally (for host runs & integration tests)
 bash scripts/warmup_models.sh
 ```
 
@@ -25,11 +25,11 @@ bash scripts/warmup_models.sh
 Execute the test pyramid according to `.agents/rules/testing-standards.md`:
 
 ```bash
-# 1. Run pure unit tests (domain models, schema validation, isolated adapters)
-uv run pytest tests/unit/ -m unit
+# 1. Run full Stage A gate (Ruff, mypy --strict, import-linter, unit, contract, suite integrity)
+bash scripts/check.sh
 
-# 2. Run contract tests (OpenAPI drift test against contracts/openapi.yaml)
-uv run pytest tests/contract/test_openapi_drift.py -m contract
+# 2. Run integration tests (requires Docker for Qdrant Testcontainers)
+uv run pytest tests/integration -m integration
 
 # 3. Run evaluation development suite (20 cases via evals/harness.py)
 uv run pytest evals/runners/test_retrieval_dev.py -m dev
@@ -40,29 +40,55 @@ uv run pytest evals/runners/test_regression_val.py -m validation
 
 ---
 
-## 3. Starting the Local Query API Service
+## 3. Starting the Full Local Stack (Single Command)
 
-To run the FastAPI server locally in development mode:
+Copy `.env.example` to `.env` (gitignored) and set `GEMINI_API_KEY`, `KEYCLOAK_ADMIN_PASSWORD`, and `KEYCLOAK_DEV_USER_PASSWORD`:
 
 ```bash
-# Start Uvicorn composition root
-uv run uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
+cp .env.example .env
+# Edit .env with your Google AI Studio GEMINI_API_KEY and local Keycloak dev passwords
+
+# Start Qdrant, Keycloak (auto-importing enterprise realm), batch ingestion, and Query API
+bash scripts/up.sh
+```
+
+Verify the API health probe:
+```bash
+curl -s http://localhost:8000/healthz
+# Expected: {"status":"ok"}
 ```
 
 ---
 
-## 4. Testing Endpoints via cURL
+## 4. Obtaining a Real Keycloak Bearer Token (Local Dev)
 
-### 4.1. Authorized Query (`ground_answer`)
+Request a JWT access token from Keycloak for any persona in `tests/fixtures/identity/users.json` (for example `jordan.lee`, member of `all-employees` and `engineering-core`):
 
 ```bash
-curl -X POST http://localhost:8000/query \
+source .env
+
+TOKEN=$(curl -s -X POST "http://localhost:8080/realms/enterprise/protocol/openid-connect/token" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "client_id=rag-cli" \
+  -d "grant_type=password" \
+  -d "username=jordan.lee" \
+  -d "password=${KEYCLOAK_DEV_USER_PASSWORD}" | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
+```
+
+---
+
+## 5. Testing Endpoints via cURL
+
+### 5.1. Authorized Query (`ground_answer`)
+
+```bash
+curl -s -X POST http://localhost:8000/query \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <VALID_ENGINEERING_TOKEN>" \
+  -H "Authorization: Bearer ${TOKEN}" \
   -d '{
     "query": "Which awslogs log options set the CloudWatch region and the log group name?",
     "top_k": 3
-  }'
+  }' | python3 -m json.tool
 ```
 
 **Expected Response (200 OK):**
@@ -81,35 +107,35 @@ curl -X POST http://localhost:8000/query \
 }
 ```
 
-### 4.2. Unauthorized Query / Restricted Document (`abstain`)
+### 5.2. Unauthorized Query / Restricted Document (`abstain`)
 
-Because retrieval never probes outside the caller's authorized scope, unauthorized matches produce the same uniform `abstain` response as out-of-corpus misses without disclosing whether a restricted document exists (`deny_access` is reserved for callers holding no applicable service entitlement).
+Because retrieval never probes outside the caller's authorized scope, unauthorized matches (such as leadership-restricted compensation policies queried by `jordan.lee`) produce the uniform `abstain` response during synthesis without disclosing whether a restricted document exists:
 
 ```bash
-curl -X POST http://localhost:8000/query \
+curl -s -X POST http://localhost:8000/query \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <VALID_ENGINEERING_TOKEN>" \
+  -H "Authorization: Bearer ${TOKEN}" \
   -d '{
     "query": "What are the confidential executive salary compensation bands?",
     "top_k": 3
-  }'
+  }' | python3 -m json.tool
 ```
 
 **Expected Response (200 OK):**
 ```json
 {
-  "answer": "I do not have enough information to answer this inquiry based on verified documentation.",
+  "answer": "I do not have sufficient information to answer this inquiry based on verified documentation.",
   "behavior": "abstain",
   "citations": [],
   "trace_id": "6a9e2f3577b34da6a3ce929d0e0e8821",
-  "latency_ms": 145.2
+  "latency_ms": 245.2
 }
 ```
 
-### 4.3. Missing / Invalid Authentication (`401 Unauthorized`)
+### 5.3. Missing / Invalid Authentication (`401 Unauthorized`)
 
 ```bash
-curl -X POST http://localhost:8000/query \
+curl -i -X POST http://localhost:8000/query \
   -H "Content-Type: application/json" \
   -d '{"query": "Hello world"}'
 ```
@@ -117,14 +143,13 @@ curl -X POST http://localhost:8000/query \
 **Expected Response (401 Unauthorized):**
 ```json
 {
-  "detail": "Missing or invalid authorization token",
-  "error_code": "AUTH_INVALID_TOKEN"
+  "detail": "Missing or invalid authorization token"
 }
 ```
 
 ---
 
-## 5. OpenAPI Contract Linting
+## 6. OpenAPI Contract Linting
 
 Verify that the OpenAPI specification complies with Spectral linting rules:
 

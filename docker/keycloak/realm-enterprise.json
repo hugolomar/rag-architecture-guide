@@ -1,0 +1,139 @@
+{
+  "realm": "enterprise",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "groups": [
+    {
+      "name": "all-employees",
+      "path": "/all-employees"
+    },
+    {
+      "name": "engineering-core",
+      "path": "/engineering-core"
+    },
+    {
+      "name": "people-team",
+      "path": "/people-team"
+    },
+    {
+      "name": "security-oncall",
+      "path": "/security-oncall"
+    },
+    {
+      "name": "leadership",
+      "path": "/leadership"
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "rag-cli",
+      "name": "Local Development CLI Client",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "directAccessGrantsEnabled": true,
+      "standardFlowEnabled": true,
+      "redirectUris": [
+        "http://localhost/*"
+      ],
+      "webOrigins": [
+        "http://localhost"
+      ],
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "claim.name": "groups"
+          }
+        },
+        {
+          "name": "rag-query-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "rag-query-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "7f3a1c2e-8b44-4d1a-9e06-2c5b8a1d4f70",
+      "username": "alex.morgan",
+      "email": "alex.morgan@crateexpectations.example",
+      "firstName": "Alex",
+      "lastName": "Morgan",
+      "enabled": true,
+      "emailVerified": true,
+      "groups": [
+        "/all-employees"
+      ]
+    },
+    {
+      "id": "1c9e6b30-5a27-4f83-8d14-6e0a9c3b7d52",
+      "username": "jordan.lee",
+      "email": "jordan.lee@crateexpectations.example",
+      "firstName": "Jordan",
+      "lastName": "Lee",
+      "enabled": true,
+      "emailVerified": true,
+      "groups": [
+        "/all-employees",
+        "/engineering-core"
+      ]
+    },
+    {
+      "id": "a4d82f15-3c68-4b90-a1e7-9f2d6c80b143",
+      "username": "sam.patel",
+      "email": "sam.patel@crateexpectations.example",
+      "firstName": "Sam",
+      "lastName": "Patel",
+      "enabled": true,
+      "emailVerified": true,
+      "groups": [
+        "/all-employees",
+        "/people-team"
+      ]
+    },
+    {
+      "id": "e6b19a04-7d32-4c5e-b8f1-0a3c6d9e2b87",
+      "username": "riley.chen",
+      "email": "riley.chen@crateexpectations.example",
+      "firstName": "Riley",
+      "lastName": "Chen",
+      "enabled": true,
+      "emailVerified": true,
+      "groups": [
+        "/all-employees",
+        "/security-oncall"
+      ]
+    },
+    {
+      "id": "5a0c8e73-2f14-4a6b-9d30-7b1e4c8f6a29",
+      "username": "taylor.brooks",
+      "email": "taylor.brooks@crateexpectations.example",
+      "firstName": "Taylor",
+      "lastName": "Brooks",
+      "enabled": true,
+      "emailVerified": true,
+      "groups": [
+        "/all-employees",
+        "/leadership"
+      ]
+    }
+  ]
+}

@@ -12,7 +12,7 @@
 ### Session 2026-11-25
 
 - Q: How is `deny_access` distinguished from `abstain` when security trimming yields no evidence? → A: Entitlement-level only. Retrieval is never executed outside the caller's authorized scope, so per-document denial is unknowable; `deny_access` is reserved for callers holding no applicable entitlement, and every other empty-evidence outcome resolves to `abstain` with a uniform response.
-- Q: What deterministic criterion triggers `clarify`? → A: Two or more mutually incompatible current documents appear among the authorized evidence with closely ranked relevance. Detection is a pure domain rule; no model classification and no query keyword matching.
+- Q: What criterion triggers `clarify`, and where is it resolved? → A: Two or more mutually incompatible active policies appear among the authorized evidence for an ambiguous inquiry. Pre-synthesis `resolve_behavior()` deterministically short-circuits `deny_access` (no entitlement) and empty-evidence `abstain`; when authorized evidence survives trimming, `clarify` (along with irrelevance-driven `abstain` and `ground_answer`) is resolved during structured synthesis in `GenerationPort`, because ordinal RRF scores frequently tie across unrelated documents and cannot produce a topic-specific clarifying question in pure domain logic.
 - Q: What relevance threshold governs abstention? → A: None. Fused hybrid scores are not calibrated probabilities, so no absolute cut-off is applied. Evidence is sufficient when at least one authorized chunk survives trimming; irrelevance-driven abstention is decided during synthesis.
 - Q: What caller identity may audit telemetry record? → A: The opaque subject identifier from the token, together with resolved groups and the resolved behavior. Names, email addresses, raw tokens, and document body text remain prohibited.
 - Q: How is the contaminated validation suite handled? → A: Rotated. Existing validation cases move to the development suite, and newly authored cases replace them so the pull-request gate measures behavior that was never used for tuning.
@@ -91,9 +91,9 @@ As an enterprise compliance and governance officer, I want the system to execute
    **When** governance evaluation runs,  
    **Then** the system returns the same uniform statement of insufficient information, leaves citations empty, and tags the behavior as abstain, disclosing nothing that would let the caller infer which of the two causes applied.
 
-3. **Given** authorized evidence containing two or more mutually incompatible current documents at closely ranked relevance,  
-   **When** governance evaluation runs,  
-   **Then** the system prompts the caller for clarifying details, leaves citations empty, and tags the behavior as clarify.
+3. **Given** authorized evidence containing two or more mutually incompatible current documents for an ambiguous inquiry,  
+   **When** synthesis-stage behavioral resolution runs,  
+   **Then** the system prompts the caller with a topic-specific clarifying question, leaves citations empty, and tags the behavior as clarify.
 
 ---
 
@@ -153,11 +153,14 @@ As a platform engineer and API consumer, I want the service to adhere to a versi
 - **FR-012**: The system MUST enforce a 10-second maximum request timeout budget with zero route-level retries.
 - **FR-013**: The system MUST record distributed audit and observability telemetry for every transaction, including trace identifiers, the opaque caller subject identifier, resolved groups, resolved behavior, latency measurements, and credential redaction. Caller names, email addresses, raw tokens, and document body text MUST NOT appear in telemetry.
 - **FR-014**: The system MUST order candidate evidence so that current documents take precedence over superseded ones, ensuring synthesis grounds on the active policy when both are authorized and relevant.
-- **FR-015**: The system MUST resolve the outcome behavior through a single deterministic rule evaluated in a fixed precedence order, such that identical inputs always yield an identical classification:
-  1. `deny_access` when the authenticated caller holds no applicable entitlement for the knowledge service.
-  2. `abstain` when no authorized evidence survives access and lifecycle trimming. The response MUST be uniform and MUST NOT disclose whether matching content exists outside the caller's groups.
-  3. `clarify` when the authorized evidence contains two or more mutually incompatible current documents at closely ranked relevance.
-  4. `ground_answer` otherwise.
+- **FR-015**: The system MUST resolve the outcome behavior deterministically across two stages in a fixed precedence order:
+  - Pre-synthesis (`resolve_behavior()`):
+    1. `deny_access` when the authenticated caller holds no applicable entitlement for the knowledge service.
+    2. `abstain` when no authorized evidence survives access and lifecycle trimming. The response MUST be uniform and MUST NOT disclose whether matching content exists outside the caller's groups.
+  - Synthesis (`GenerationPort` structured output with deterministic citation verification against retrieved context):
+    3. `abstain` when surviving authorized evidence does not contain sufficient facts to answer the inquiry (or when no cited chunk maps to authorized context).
+    4. `clarify` when surviving authorized evidence contains two or more mutually incompatible active policies for an ambiguous inquiry, returning a topic-specific clarifying question with empty citations.
+    5. `ground_answer` otherwise, returning facts grounded strictly in verified citations.
 - **FR-016**: The system MUST NOT execute retrieval, counting, or existence checks outside the caller's authorized scope for any purpose, including outcome classification. No absolute relevance score threshold is applied, because fused hybrid scores are not calibrated probabilities.
 
 ---

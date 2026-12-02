@@ -31,6 +31,7 @@ def get_token_validator(
     """Wire and provide the OIDC token validator adapter."""
     return OIDCValidatorAdapter(
         public_key=settings.oidc_public_key,
+        jwks_url=settings.oidc_jwks_url,
         expected_issuer=settings.oidc_expected_issuer,
         expected_audience=settings.oidc_expected_audience,
     )
@@ -84,6 +85,7 @@ def get_generator(
     return LiteLLMGenerationAdapter(
         model_name=settings.llm_model_name,
         timeout=settings.timeout_budget_seconds,
+        api_key=settings.gemini_api_key.get_secret_value() or None,
     )
 
 

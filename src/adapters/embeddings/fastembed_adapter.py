@@ -113,6 +113,11 @@ class FastEmbedAdapter(EmbedderPort):
                 ) from exc
         return self._sparse_model
 
+    def warmup(self) -> None:
+        """Eagerly load both dense and sparse ONNX models into memory."""
+        _ = self.dense_model
+        _ = self.sparse_model
+
     def embed_dense(self, texts: list[str]) -> list[list[float]]:
         """Generate 1024-dimensional dense semantic vectors.
 

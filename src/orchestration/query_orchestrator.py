@@ -99,7 +99,7 @@ class QueryOrchestrator:
             ),
         )
 
-        # 4. Deterministic Behavior Resolution (FR-015)
+        # 4. Deterministic Pre-Synthesis Behavior Resolution
         behavior = resolve_behavior(
             caller_entitled=caller_entitled,
             evidence=evidence,
@@ -125,17 +125,7 @@ class QueryOrchestrator:
                 caller_context,
             )
 
-        if behavior == BehaviorEnum.CLARIFY:
-            return (
-                GenerationResult(
-                    answer="Multiple conflicting active policies exist for this topic. Which notification are you inquiring about?",
-                    behavior=BehaviorEnum.CLARIFY,
-                    citations=[],
-                ),
-                caller_context,
-            )
-
-        # 5. Evidence-Grounded Generative Answering (GROUND_ANSWER)
+        # 5. Evidence-Grounded Synthesis (ground_answer, synthesis abstain, or clarify)
         generation_result = self.generator.generate(
             query=query,
             context=evidence,

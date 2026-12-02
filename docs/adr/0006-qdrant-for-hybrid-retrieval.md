@@ -36,11 +36,12 @@ Use **Qdrant** as the retrieval storage engine.
   returned to orchestration.
 - Keep retrieval behind the domain retrieval port (ADR 0003 and ADR 0004), so orchestration and
   evaluation harness depend on port contracts, not Qdrant client types.
-- **Expose ordinal RRF scores across `RetrievalPort` for relative comparison only.**
+- **Expose ordinal RRF scores across `RetrievalPort` for relative ordering only.**
   `RetrievedChunk` carries the fused Reciprocal Rank Fusion (RRF) score across the port boundary
-  strictly for relative ordering (ADR 0007 / FR-014) and relative tie/ambiguity comparisons
-  (`clarify_margin`). Because RRF scores are ordinal ranks rather than calibrated probabilities,
-  no absolute relevance cut-off or abstention threshold may be applied against them.
+  strictly for relative ordering (`current` ahead of `deprecated`, ADR 0007 / FR-014). Because
+  RRF scores are ordinal ranks rather than calibrated probabilities and frequently tie across
+  unrelated documents (e.g., dense rank 1 vs sparse rank 1 both scoring `0.5`), neither absolute
+  abstention thresholds nor score-proximity `clarify` triggers may be applied against them.
 - **Record and verify embedding model identity per collection.** Collections must record the
   configured dense and sparse embedding model identities alongside vector dimensionality so
   ingestion and query startup can verify parity before querying and fail loudly on mismatch
@@ -53,8 +54,9 @@ Use **Qdrant** as the retrieval storage engine.
   vector, and governance payload are stored and filtered together.
 - A two-engine design moves synchronization risk to application code and increases leakage/staleness
   risk when ACL or lifecycle changes are not mirrored exactly.
-- RRF fusion scores are meaningful only for comparing candidates within the same query; prohibiting
-  absolute cut-offs prevents brittle abstention behavior while preserving relative ambiguity checks.
+- RRF fusion scores are meaningful only for ordering candidates within the same query; prohibiting
+  both absolute cut-offs and score-proximity ambiguity triggers avoids brittle abstention and false
+  clarification responses on RRF rank ties.
 
 ## Alternatives Considered
 

@@ -119,30 +119,28 @@ class GenerationProviderError(UpstreamProviderError):
     """Raised when external generative LLM provider fails or becomes unreachable."""
 ```
 
-### 1.2 Behavior Resolution (`src/domain/governance.py`)
+### 1.2 Pre-Synthesis Behavior Resolution (`src/domain/governance.py`)
 
-The mapping from pipeline state to governed outcome is a single pure function. Every layer that needs a classification calls it; no adapter, route handler, or evaluation fixture may classify independently.
+Pre-synthesis gating is a single pure function. Every layer that evaluates pre-synthesis access or empty-evidence outcomes calls it; when authorized evidence survives trimming, synthesis (`GenerationPort`) resolves `ground_answer`, irrelevance-driven `abstain`, or conflict-driven `clarify`.
 
 ```python
 def resolve_behavior(
     *,
     caller_entitled: bool,
     evidence: list[RetrievedChunk],
-    clarify_margin: float,
 ) -> BehaviorEnum:
-    """Resolve the governed outcome in fixed precedence order.
+    """Resolve the deterministic pre-synthesis pipeline behavior.
 
     Precedence is total and mutually exclusive:
     1. DENY_ACCESS when the caller holds no applicable entitlement.
     2. ABSTAIN when no authorized evidence survived trimming. The caller cannot
        distinguish an empty corpus from fully trimmed results.
-    3. CLARIFY when two or more mutually incompatible current documents rank
-       within clarify_margin of each other.
-    4. GROUND_ANSWER otherwise.
+    3. GROUND_ANSWER otherwise (proceed to synthesis to emit ground_answer,
+       irrelevance-driven abstain, or policy-conflict clarify).
     """
 ```
 
-No absolute relevance cut-off participates in this decision: fused hybrid scores are ordinal, not calibrated, so `clarify_margin` compares scores relative to one another and never against a fixed floor.
+No absolute relevance cut-off and no RRF score-margin conflict trigger participate in pre-synthesis domain logic: fused hybrid scores are ordinal ranks that can tie across unrelated documents.
 
 ---
 

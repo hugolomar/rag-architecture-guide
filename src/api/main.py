@@ -41,6 +41,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         dense_model_name=settings.dense_model_name,
         sparse_model_name=settings.sparse_model_name,
     )
+    if not settings.qdrant_in_memory:
+        embedder.warmup()
     app.state.embedder = embedder
 
     retriever = QdrantRetrievalAdapter(
@@ -61,11 +63,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         generator = LiteLLMGenerationAdapter(
             model_name=settings.llm_model_name,
             timeout=settings.timeout_budget_seconds,
+            api_key=settings.gemini_api_key.get_secret_value() or None,
         )
     app.state.generator = generator
 
     token_validator = OIDCValidatorAdapter(
         public_key=settings.oidc_public_key,
+        jwks_url=settings.oidc_jwks_url,
         expected_issuer=settings.oidc_expected_issuer,
         expected_audience=settings.oidc_expected_audience,
     )

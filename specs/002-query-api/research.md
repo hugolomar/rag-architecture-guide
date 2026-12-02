@@ -26,7 +26,7 @@
 ### Decision 3: Identity & OIDC Bearer Token Validation (ADR 0009, ADR 0010, Art. 7)
 - **Problem**: The system must authenticate users via signed bearer tokens and extract authoritative claims without trusting caller-supplied headers or body parameters.
 - **Decision**: Use **PyJWT with Cryptography** (`pyjwt[crypto]>=2.9`) to validate JWT tokens.
-- **Key Material Sourcing**: Stage B validates against a configured RSA public key supplied through the environment. Fetching keys dynamically from Keycloak OIDC discovery (`/.well-known/openid-configuration`) and JWKS (`/protocol/openid-connect/certs`), including key rotation and caching, is a deliberate follow-up: it adds outbound network dependency and cache-invalidation state to the request path, and the static key keeps test suites hermetic. Deployments must therefore supply the current signing key as configuration.
+- **Key Material Sourcing**: `OIDCValidatorAdapter` validates RS256 bearer tokens via Keycloak OIDC JWKS (`OIDC_JWKS_URL` using `PyJWKClient` with key caching and bounded HTTP timeout) when deployed in Compose/runtime, while retaining optional static RSA public-key configuration (`OIDC_PUBLIC_KEY`) so offline unit test suites remain hermetic without network access.
 - **Enforcement Rules**:
   - Mandatory claim validation: `iss` (matches IdP issuer), `aud` (matches client audience), `exp` (unexpired), `nbf` (valid), and RSA signature (RS256).
   - Identity extraction: `sub` claim maps to `user_id`; `groups` claim maps to `caller.groups`.

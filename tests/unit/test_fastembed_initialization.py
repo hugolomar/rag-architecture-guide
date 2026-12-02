@@ -123,3 +123,21 @@ def test_corpus_cache_hash_invalidates_on_corpus_or_model_change(tmp_path: Path)
 
     doc_path.write_text("# Policy v2\nUpdated content.", encoding="utf-8")
     assert compute_corpus_cache_hash(cfg_small) != hash_v1
+
+
+@patch("src.adapters.embeddings.fastembed_adapter.SparseTextEmbedding")
+@patch("src.adapters.embeddings.fastembed_adapter.TextEmbedding")
+def test_fastembed_adapter_warmup_eagerly_loads_both_models(
+    mock_text_embedding: object,
+    mock_sparse_embedding: object,
+) -> None:
+    """Verify warmup() eagerly initializes both dense and sparse ONNX models."""
+    adapter = FastEmbedAdapter(
+        dense_model_name="BAAI/bge-small-en-v1.5",
+        sparse_model_name="Qdrant/bm25",
+    )
+
+    adapter.warmup()
+
+    mock_text_embedding.assert_called_once()  # type: ignore[attr-defined]
+    mock_sparse_embedding.assert_called_once()  # type: ignore[attr-defined]

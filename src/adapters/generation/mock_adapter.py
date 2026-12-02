@@ -2,7 +2,7 @@
 
 import re
 
-from src.domain.enums import BehaviorEnum
+from src.domain.enums import BehaviorEnum, LifecycleStatus
 from src.domain.governance import resolve_behavior
 from src.domain.ports.generation import GenerationPort
 from src.domain.queries import Citation, GenerationResult, RetrievedChunk
@@ -173,6 +173,28 @@ def _is_topically_relevant(
     return False
 
 
+def _has_closely_ranked_current_conflict(
+    context: list[RetrievedChunk],
+    clarify_margin: float = 0.05,
+) -> bool:
+    """Detect closely ranked current documents inside the offline mock adapter."""
+    current_top_scores: dict[str, float] = {}
+    for chunk in context:
+        if chunk.status == LifecycleStatus.CURRENT:
+            if (
+                chunk.doc_id not in current_top_scores
+                or chunk.score > current_top_scores[chunk.doc_id]
+            ):
+                current_top_scores[chunk.doc_id] = chunk.score
+
+    if len(current_top_scores) < 2:
+        return False
+
+    ranked = sorted(current_top_scores.values(), reverse=True)
+    top_score = ranked[0]
+    return any(top_score - score <= clarify_margin for score in ranked[1:])
+
+
 class MockGenerationAdapter(GenerationPort):
     """Deterministic generation adapter for hermetic testing without model calls."""
 
@@ -201,18 +223,21 @@ class MockGenerationAdapter(GenerationPort):
                 citations=[],
             )
 
-        if behavior == BehaviorEnum.CLARIFY:
-            return GenerationResult(
-                answer="Multiple conflicting active policies exist for this topic. Which notification are you inquiring about?",
-                behavior=BehaviorEnum.CLARIFY,
-                citations=[],
-            )
-
         # Synthesis-time irrelevance check: when surviving chunks do not answer inquiry
         if not _is_topically_relevant(query, context):
             return GenerationResult(
                 answer="I do not have enough information to answer this inquiry based on verified corporate documentation.",
                 behavior=BehaviorEnum.ABSTAIN,
+                citations=[],
+            )
+
+        if _has_closely_ranked_current_conflict(context):
+            return GenerationResult(
+                answer=(
+                    "Multiple conflicting active policies apply to this inquiry. "
+                    "Could you clarify which specific policy or scope you are asking about?"
+                ),
+                behavior=BehaviorEnum.CLARIFY,
                 citations=[],
             )
 

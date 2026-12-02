@@ -29,6 +29,7 @@ class QdrantStorageAdapter(ChunkStorageWriterPort):
         client: QdrantClient | None = None,
         dense_model_name: str = "BAAI/bge-large-en-v1.5",
         sparse_model_name: str = "Qdrant/bm25",
+        timeout: int = 120,
     ) -> None:
         """Initialize with target vector dimensionality and either client or connection parameters.
 
@@ -39,6 +40,7 @@ class QdrantStorageAdapter(ChunkStorageWriterPort):
             client: Optional injected QdrantClient (useful for testing or in-memory mode).
             dense_model_name: Canonical identifier of the dense embedding model.
             sparse_model_name: Canonical identifier of the sparse embedding model.
+            timeout: Request timeout in seconds passed to QdrantClient for batch writes.
         """
         self.vector_size = vector_size
         self.dense_model_name = dense_model_name
@@ -46,7 +48,7 @@ class QdrantStorageAdapter(ChunkStorageWriterPort):
         if client is not None:
             self.client = client
         else:
-            self.client = QdrantClient(host=host, port=port)
+            self.client = QdrantClient(host=host, port=port, timeout=timeout)
 
     def ensure_collection(self, collection_name: str) -> None:
         """Create collection with model metadata and payload indexes, or verify parity.
@@ -86,6 +88,8 @@ class QdrantStorageAdapter(ChunkStorageWriterPort):
         else:
             self._verify_collection_parity(collection_name)
 
+        self._ensure_payload_indexes(collection_name)
+
     def _verify_collection_parity(self, collection_name: str) -> None:
         """Verify existing collection vector dimensions and embedding model identity."""
         info = self.client.get_collection(collection_name)
@@ -110,7 +114,12 @@ class QdrantStorageAdapter(ChunkStorageWriterPort):
                 "Changing embedding models requires creating a new collection and re-indexing."
             )
 
-        # Create payload keyword indexes for pre-filtering (zero-trust trimming)
+    def _ensure_payload_indexes(self, collection_name: str) -> None:
+        """Create keyword payload indexes required for pre-inference filtering.
+
+        Args:
+            collection_name: Target Qdrant collection name.
+        """
         indexed_fields = ["doc_id", "allowed_groups", "status", "department", "classification"]
         for field in indexed_fields:
             try:

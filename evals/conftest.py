@@ -230,9 +230,9 @@ def generate_fn(
 
     def _generate(query: str, context_doc_ids: list[str], user_id: str) -> dict[str, Any]:
         # When context originates from retrieval (retrieval/security/end_to_end),
-        # ranked documents have ordinal separation (gap 0.10 > clarify_margin 0.05).
+        # ranked documents receive ordinal separation (gap 0.10) for the offline MockGenerationAdapter.
         # When context is directly supplied for generation-stage evaluation, multiple
-        # candidate documents represent competing policies tested within clarify_margin.
+        # candidate documents represent competing policies tested within the mock's conflict margin.
         from_retrieval = (query, user_id) in _QUERIES_WITH_RETRIEVAL
         rank_step = 0.10 if from_retrieval else 0.02
 

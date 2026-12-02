@@ -50,3 +50,11 @@ class ErrorResponse(BaseModel):
     error_code: str = Field(..., description="Domain or transport error code.")
 
     model_config = ConfigDict(extra="forbid")
+
+
+class HealthResponse(BaseModel):
+    """Liveness and readiness probe payload."""
+
+    status: str = Field(..., description="Operational health status of the service process.")
+
+    model_config = ConfigDict(extra="forbid")

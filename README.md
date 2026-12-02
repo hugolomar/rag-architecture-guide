@@ -93,12 +93,15 @@ Validate static formatting, typing, architectural boundaries, and test suites in
 bash scripts/check.sh
 ```
 
-### 2. Execute Containerized Ingestion
-Run the complete Data Plane ingestion vertical slice via Docker Compose:
+### 2. Run the Full Local Stack (Compose + Keycloak + Ingestion + Query API)
+Copy `.env.example` to `.env`, set `GEMINI_API_KEY` and local Keycloak dev passwords, and bring up the stack in one command:
 ```bash
-docker compose -f docker/docker-compose.yml run --rm ingestion
+cp .env.example .env
+bash scripts/up.sh
 ```
-For complete step-by-step local validation, see the [Quickstart Guide](specs/001-document-ingestion/quickstart.md).
+For detailed step-by-step instructions:
+- Data Plane ingestion validation: [Ingestion Quickstart Guide](specs/001-document-ingestion/quickstart.md)
+- Runtime Plane token issuance & `POST /query` calls: [Query API Quickstart Guide](specs/002-query-api/quickstart.md)
 
 ---
 
@@ -110,13 +113,13 @@ For complete step-by-step local validation, see the [Quickstart Guide](specs/001
 │   ├── domain/            # Pure business entities, enums, governance rules, and abstract ports
 │   │   ├── documents.py   # ManifestRecord, CanonicalDocument, GovernedChunk, VectorizedChunk
 │   │   ├── queries.py     # CallerContext, RetrievedChunk, Citation, GenerationResult
-│   │   ├── governance.py  # Pure deterministic behavior resolution (resolve_behavior)
+│   │   ├── governance.py  # Pure pre-synthesis behavior gating (resolve_behavior)
 │   │   ├── manifest.py    # In-memory manifest validation and lifecycle filtering
 │   │   └── ports/         # Outbound behavioral ports (Embedder, Storage, Retrieval, Generation, Identity)
 │   ├── adapters/          # Concrete infrastructure implementations
-│   │   ├── auth/          # OIDC JWT validator adapter (PyJWT)
+│   │   ├── auth/          # OIDC JWT validator adapter (PyJWT + JWKS)
 │   │   ├── embeddings/    # FastEmbed adapter (dense + sparse BM25)
-│   │   ├── generation/    # LiteLLM and deterministic mock generation adapters
+│   │   ├── generation/    # LiteLLM structured synthesis and deterministic mock adapters
 │   │   ├── retrieval/     # Qdrant hybrid search adapter with pre-inference trimming
 │   │   ├── storage/       # Qdrant writer adapter with collection contracts and model parity
 │   │   └── telemetry/     # OpenTelemetry manager, audit logger, and lifecycle flusher
@@ -132,7 +135,8 @@ For complete step-by-step local validation, see the [Quickstart Guide](specs/001
 │   ├── diagrams/          # C4 system diagrams, container views, and sequence flows
 │   └── notes/             # Foundation design notes (governance metadata, evaluation-first)
 ├── specs/                 # Feature specifications, data models, and actionable task lists
+├── scripts/               # Quality gate runner (check.sh), stack startup (up.sh), and Keycloak seeding
 ├── tests/                 # Unit, architectural contract, and integration test suites
 ├── evals/                 # Evaluation suites (dev_set.json, val_set.json) and metrics
-└── docker/                # Multi-stage Docker packaging
+└── docker/                # Multi-stage Docker packaging, Compose stack, and Keycloak dev realm
 ```

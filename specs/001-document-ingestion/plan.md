@@ -23,7 +23,7 @@ The pipeline parses Markdown documents from `data/raw/`, validates them against 
 - `opentelemetry-api>=1.28` and `opentelemetry-sdk>=1.28` (structured JSON logging, tracing, metrics)
 - `python-frontmatter>=1.1` (Markdown frontmatter extraction)
 
-**Storage**: Qdrant vector database (running locally or in Docker). Single collection with named dense vector (`dense`), named sparse vector (`sparse`), and governance payload (`doc_id`, `allowed_groups`, `status`, `text`).
+**Storage**: Qdrant vector database (running locally or in Docker). Single collection with named dense vector (`dense`), named sparse vector (`sparse`), embedding model identity metadata, and governance payload (`chunk_id`, `doc_id`, `allowed_groups`, `status`, `department`, `classification`, `chunk_index`, `text`, `is_tabular`).
 
 **Testing**: 
 - `pytest>=9.1`, `pytest-cov` (test runner and coverage — conventions in `.agents/rules/testing-standards.md`)

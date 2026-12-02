@@ -94,7 +94,7 @@ uv run pytest tests/unit/test_generation_adapter.py -m unit
 - [x] T018 [P] [US3] Write unit tests in `tests/unit/test_query_orchestrator.py` testing end-to-end orchestration across all four governed behaviors.
 
 ### Implementation for User Story 3
-- [x] T019 [US3] Implement `resolve_behavior()` as a pure domain function in `src/domain/governance.py` encoding FR-015 precedence order with configurable clarify margin.
+- [x] T019 [US3] Implement `resolve_behavior()` as a pure domain function in `src/domain/governance.py` encoding pre-synthesis FR-015 gating (`deny_access`, empty `abstain`, or proceed to synthesis).
 - [x] T020 [US3] Implement `QueryOrchestrator` in `src/orchestration/query_orchestrator.py` coordinating token validation, hybrid retrieval, behavioral resolution, evidence sorting, and synthesis.
 
 **Verification**:

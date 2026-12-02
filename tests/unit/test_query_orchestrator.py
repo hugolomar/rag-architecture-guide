@@ -160,3 +160,45 @@ def test_orchestrator_rejects_unauthenticated_requests() -> None:
 
     with pytest.raises(AuthenticationError, match="Invalid or missing token"):
         orchestrator.execute(query="Any query", bearer_token="")
+
+
+def test_orchestrator_delegates_tied_current_docs_to_generator_instead_of_domain_clarify() -> None:
+    """Verify tied scores across distinct current documents do not short-circuit in domain."""
+    from src.orchestration.query_orchestrator import QueryOrchestrator
+
+    chunks = [
+        RetrievedChunk(
+            chunk_id="DOC-ENG-012#c0",
+            doc_id="DOC-ENG-012",
+            text="Resource constraints guidance.",
+            score=0.5,
+            allowed_groups=["engineering-core"],
+            status="current",
+            department="Engineering",
+            classification="internal",
+        ),
+        RetrievedChunk(
+            chunk_id="DOC-ENG-010#c0",
+            doc_id="DOC-ENG-010",
+            text="OverlayFS driver guidance.",
+            score=0.5,
+            allowed_groups=["engineering-core"],
+            status="current",
+            department="Engineering",
+            classification="internal",
+        ),
+    ]
+
+    orchestrator = QueryOrchestrator(
+        token_validator=StubTokenValidator(),
+        retriever=StubRetrievalPort(chunks=chunks),
+        generator=StubGenerationPort(default_behavior=BehaviorEnum.ABSTAIN),
+    )
+
+    result = orchestrator.execute(
+        query="How do we configure Ceph storage?",
+        bearer_token="Bearer valid.token",
+        top_k=3,
+    )
+
+    assert result.behavior == BehaviorEnum.ABSTAIN

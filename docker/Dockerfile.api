@@ -1,7 +1,7 @@
 # Stage 1: Build & Dependency Resolution
 FROM python:3.14-slim AS builder
 
-WORKDIR /build
+WORKDIR /app
 
 # Install uv package manager
 COPY --from=ghcr.io/astral-sh/uv:0.6.5 /uv /bin/uv
@@ -9,42 +9,40 @@ COPY --from=ghcr.io/astral-sh/uv:0.6.5 /uv /bin/uv
 # Copy dependency specifications
 COPY pyproject.toml uv.lock ./
 
-# Install locked dependencies into .venv without development packages
-RUN uv sync --frozen --no-dev
+# Install locked dependencies into /app/.venv without development packages and precompile bytecode
+RUN uv sync --frozen --no-dev --compile-bytecode
 
 # Stage 2: Minimal Production Runtime
 FROM python:3.14-slim AS runtime
 
 WORKDIR /app
 
-# Exclude build tools (uv, compilers) from runtime image
-# Copy virtual environment directly from builder
-COPY --from=builder /build/.venv /app/.venv
-
-# Pre-cache FastEmbed ONNX models in persistent path to prevent startup downloads
-ENV PATH="/app/.venv/bin:$PATH" \
-    FASTEMBED_CACHE_PATH="/root/.cache/fastembed"
-RUN python -c "from fastembed import TextEmbedding, SparseTextEmbedding; TextEmbedding('BAAI/bge-large-en-v1.5'); TextEmbedding('BAAI/bge-small-en-v1.5'); SparseTextEmbedding('Qdrant/bm25')"
-
-# Create non-root user and setup home directory with cached model weights
+# Create non-root user and cache directory before copying artifacts (avoids OverlayFS chown copy-up)
 RUN groupadd -g 10001 appgroup && \
     useradd -u 10001 -g appgroup -m -s /bin/false appuser && \
-    cp -r /root/.cache /home/appuser/.cache && \
+    mkdir -p /home/appuser/.cache/fastembed && \
     chown -R appuser:appgroup /app /home/appuser
 
-# Copy application source code
-COPY src /app/src
+# Copy locked virtual environment built at /app/.venv
+COPY --from=builder --chown=10001:10001 /app/.venv /app/.venv
 
-# Switch to non-root execution
+# Switch to non-root execution and pre-cache FastEmbed ONNX models directly into user cache
 USER appuser
-ENV HOME="/home/appuser" \
+ENV PATH="/app/.venv/bin:$PATH" \
+    HOME="/home/appuser" \
     FASTEMBED_CACHE_PATH="/home/appuser/.cache/fastembed"
+RUN python -c "from fastembed import TextEmbedding, SparseTextEmbedding; TextEmbedding('BAAI/bge-large-en-v1.5'); TextEmbedding('BAAI/bge-small-en-v1.5'); SparseTextEmbedding('Qdrant/bm25')"
+
+# Copy application source code last to preserve model cache across code edits
+COPY --chown=10001:10001 src /app/src
 
 # Default environment variables aligned with APISettings
 ENV QDRANT_HOST=qdrant \
     QDRANT_PORT=6333 \
     QDRANT_COLLECTION=governed_documents \
     DENSE_MODEL_NAME=BAAI/bge-small-en-v1.5 \
+    LLM_MODEL_NAME=gemini/gemini-3.8-flash \
+    LITELLM_LOCAL_MODEL_COST_MAP=true \
     OTLP_ENDPOINT=http://otel-collector:4317 \
     SERVICE_NAME=rag-query-api \
     LOG_LEVEL=INFO \
@@ -52,7 +50,7 @@ ENV QDRANT_HOST=qdrant \
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=10s --timeout=5s --start-period=5s --retries=3 \
+HEALTHCHECK --interval=10s --timeout=5s --start-period=45s --retries=6 \
   CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz').read()"]
 
-ENTRYPOINT ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+ENTRYPOINT ["python", "-m", "uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

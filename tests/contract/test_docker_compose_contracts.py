@@ -112,3 +112,43 @@ def test_compose_ingestion_and_api_share_collection_and_model() -> None:
     api_env = _env_dict("api")
     assert ing_env.get("QDRANT_COLLECTION_NAME") == api_env.get("QDRANT_COLLECTION")
     assert ing_env.get("DENSE_MODEL_NAME") == api_env.get("DENSE_MODEL_NAME")
+
+
+def test_compose_api_declares_required_oidc_and_llm_runtime_env() -> None:
+    """Assert api service wires OIDC JWKS validation and LLM gateway environment keys."""
+    compose_data = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
+    api_env_list = compose_data.get("services", {}).get("api", {}).get("environment", [])
+    declared_keys = {
+        item.split("=", 1)[0].strip() for item in api_env_list if isinstance(item, str)
+    }
+
+    required_keys = {
+        "OIDC_JWKS_URL",
+        "OIDC_EXPECTED_ISSUER",
+        "OIDC_EXPECTED_AUDIENCE",
+        "GEMINI_API_KEY",
+        "LLM_MODEL_NAME",
+    }
+    missing = required_keys - declared_keys
+    assert not missing, f"docker-compose.yml 'api' service missing runtime keys: {sorted(missing)}"
+
+
+def test_compose_keycloak_imports_realm_without_hardcoded_admin_password() -> None:
+    """Assert keycloak mounts the dev realm and injects admin password from environment."""
+    compose_data = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
+    keycloak = compose_data.get("services", {}).get("keycloak", {})
+
+    command = str(keycloak.get("command", ""))
+    assert "--import-realm" in command
+
+    volumes = keycloak.get("volumes", [])
+    assert "./keycloak:/opt/keycloak/data/import:ro" in volumes
+
+    env_list = keycloak.get("environment", [])
+    admin_pwd_entries = [
+        item
+        for item in env_list
+        if isinstance(item, str) and item.startswith("KEYCLOAK_ADMIN_PASSWORD=")
+    ]
+    assert len(admin_pwd_entries) == 1
+    assert "${KEYCLOAK_ADMIN_PASSWORD" in admin_pwd_entries[0]

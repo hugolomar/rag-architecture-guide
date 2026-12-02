@@ -1,5 +1,6 @@
 """Application settings and configuration for the Runtime Plane."""
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -8,7 +9,8 @@ class APISettings(BaseSettings):
 
     # OIDC Configuration
     oidc_public_key: str = ""
-    oidc_expected_issuer: str = "https://idp.crateexpectations.example/realms/enterprise"
+    oidc_jwks_url: str = ""
+    oidc_expected_issuer: str = "http://localhost:8080/realms/enterprise"
     oidc_expected_audience: str = "rag-query-api"
 
     # Qdrant Configuration
@@ -22,7 +24,9 @@ class APISettings(BaseSettings):
     sparse_model_name: str = "Qdrant/bm25"
 
     # Generation Model Configuration
-    llm_model_name: str = "gemini/gemini-1.5-flash"
+    llm_model_name: str = "gemini/gemini-3.8-flash"
+    gemini_api_key: SecretStr = SecretStr("")
+    litellm_local_model_cost_map: bool = True
     use_mock_generation: bool = False
 
     # Operational Limits & Telemetry

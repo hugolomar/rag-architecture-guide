@@ -8,7 +8,7 @@
 
 This feature implements the **Runtime Plane (Stage B)** of the Governed RAG system. It exposes a secure, observable, contract-first HTTP service that allows authenticated enterprise callers to execute natural language queries against the governed knowledge base.
 
-The runtime enforces Zero-Trust security at the perimeter: inbound requests must supply an OIDC Bearer token validated via Keycloak/JWKS, extracting authoritative subject identity (`user_id`) and group claims (`groups`). It vectorizes queries using dual dense (`bge-small`) and sparse (`bm25`) FastEmbed representations matching the ingestion pipeline, performs hybrid retrieval in Qdrant with deterministic pre-inference security trimming (`allowed_groups ∩ caller.groups != ∅` and `status != archived`), grounds generation via in-process LiteLLM (Gemini Flash baseline) within protective prompt delimiters, classifies outcomes into governed behaviors (`ground_answer`, `deny_access`, `abstain`, `clarify`) through a single deterministic precedence rule in the domain, and propagates OpenTelemetry distributed traces and latency metrics under a strict 10-second budget.
+The runtime enforces Zero-Trust security at the perimeter: inbound requests must supply an OIDC Bearer token validated via Keycloak/JWKS, extracting authoritative subject identity (`user_id`) and group claims (`groups`). It vectorizes queries using dual dense (`bge-small`) and sparse (`bm25`) FastEmbed representations matching the ingestion pipeline, performs hybrid retrieval in Qdrant with deterministic pre-inference security trimming (`allowed_groups ∩ caller.groups != ∅` and `status != archived`), deterministically short-circuits `deny_access` and empty-evidence `abstain` via `resolve_behavior()`, and grounds synthesis via in-process LiteLLM structured outputs (Gemini Flash baseline) within protective prompt delimiters to emit `ground_answer`, synthesis `abstain`, or policy-conflict `clarify`. It propagates OpenTelemetry distributed traces and latency metrics under a strict 10-second budget.
 
 Retrieval is never executed outside the caller's authorized scope, so per-document denial is unknowable by design: `deny_access` is reserved for callers without an applicable entitlement, and every other empty-evidence outcome resolves to a uniform `abstain`. Superseded documents stay retrievable with current versions taking precedence; only `archived` content is withheld entirely.
 
@@ -48,7 +48,7 @@ Retrieval is never executed outside the caller's authorized scope, so per-docume
 - Hermetic test isolation: tests must run without internet access, utilizing local cached models and token fixtures.
 - Hexagonal core purity: `src/domain/` has zero framework/SDK imports.
 
-**Scale/Scope**: Support concurrent interactive queries against the 36-document corpus and pass all 14 `dev_set` cases and 6 blocking `val_set` evaluation cases.
+**Scale/Scope**: Support concurrent interactive queries against the 36-document corpus and pass all 20 `dev_set` cases and 6 blocking `val_set` evaluation cases.
 
 ---
 
@@ -71,7 +71,7 @@ Retrieval is never executed outside the caller's authorized scope, so per-docume
 | **Article 11 (Testing pyramid and test-first development)** | **PASS** | Complete testing pyramid: unit tests (isolated logic), contract tests (OpenAPI drift), integration tests against real Qdrant via testcontainers, and evaluation runner tests. |
 | **Article 12 (Executable architecture and quality gates)** | **PASS** | `import-linter` contracts cover the domain, orchestration, and API layers. OpenAPI drift and behavior-resolution contract tests block the merge. |
 | **Article 13 (Observability baseline, lifecycle, and data hygiene)** | **PASS** | OpenTelemetry tracer/meter integrated into the ASGI app with lifespan-bound flush. Trace ID and latency returned in the response payload. Audit records carry the opaque subject identifier, groups, and behavior; credentials and document text are scrubbed. |
-| **Article 14 (Container packaging and single-command deployment)** | **PASS** | Multi-stage `Dockerfile.api` with non-root user, pinned base images, and healthcheck endpoint (`/healthz`). Compose brings the full stack up in one command. |
+| **Article 14 (Container packaging and single-command deployment)** | **PASS** | Multi-stage `Dockerfile.api` and `Dockerfile.ingestion` with non-root `appuser`, pinned base images, and `/healthz` endpoint. `scripts/up.sh` wraps `docker compose` to bring up Qdrant, Keycloak (imported realm + seeded dev users), ingestion, and the API in one command. |
 | **Article 15 (Supremacy)** | **PASS** | No local convention in this feature overrides a constitutional invariant; conflicts found during review were resolved in favour of the constitution. |
 | **Article 16 (Amendment procedure, versioning, and compliance)** | **PASS** | This plan records compliance explicitly. The telemetry identity decision is applied only after an approved constitutional amendment. |
 
@@ -104,7 +104,7 @@ src/
 │   ├── exceptions.py                # Domain and infrastructure exception hierarchy
 │   ├── documents.py                 # Document/Ingestion entities: ManifestRecord, CanonicalDocument, GovernedChunk, VectorizedChunk
 │   ├── queries.py                   # Query runtime entities: Citation, CallerContext, RetrievedChunk, GenerationResult
-│   ├── governance.py                # Pure behavior resolution rule: resolve_behavior() precedence (FR-015)
+│   ├── governance.py                # Pure pre-synthesis behavior rule: resolve_behavior() (FR-015)
 │   └── ports/                       # Abstract Ports (abc.ABC)
 │       ├── retrieval.py             # RetrievalPort: retrieve(query, caller_groups, top_k)
 │       ├── generation.py            # GenerationPort: generate(query, context, user_id)

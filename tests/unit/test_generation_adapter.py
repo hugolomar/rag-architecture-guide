@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from src.domain.enums import BehaviorEnum, Classification, Department, IdPGroup, LifecycleStatus
+from src.domain.exceptions import GenerationProviderError
 from src.domain.ports.generation import GenerationPort
 from src.domain.queries import RetrievedChunk
 
@@ -151,15 +152,18 @@ def test_litellm_completion_call(
     mock_completion: MagicMock,
     sample_evidence: list[RetrievedChunk],
 ) -> None:
-    """Verify LiteLLM completion call and result parsing."""
+    """Verify LiteLLM structured output parsing and deterministic citation filtering."""
+    import json
+
     from src.adapters.generation.litellm_adapter import LiteLLMGenerationAdapter
 
+    payload = {
+        "behavior": "ground_answer",
+        "answer": "The awslogs-region option sets the CloudWatch region.",
+        "cited_chunk_ids": ["DOC-ENG-001#c0"],
+    }
     mock_resp = MagicMock()
-    mock_resp.choices = [
-        MagicMock(
-            message=MagicMock(content="The awslogs-region option sets the region. [DOC-ENG-001#c0]")
-        )
-    ]
+    mock_resp.choices = [MagicMock(message=MagicMock(content=json.dumps(payload)))]
     mock_completion.return_value = mock_resp
 
     adapter = LiteLLMGenerationAdapter(model_name="gemini/gemini-1.5-flash")
@@ -171,8 +175,121 @@ def test_litellm_completion_call(
 
     assert mock_completion.called
     assert result.behavior == BehaviorEnum.GROUND_ANSWER
-    assert len(result.citations) == 2
+    assert len(result.citations) == 1
+    assert result.citations[0].chunk_id == "DOC-ENG-001#c0"
     assert "awslogs-region" in result.answer
+
+
+@patch("litellm.completion")
+def test_litellm_abstain_when_evidence_is_irrelevant(
+    mock_completion: MagicMock,
+    sample_evidence: list[RetrievedChunk],
+) -> None:
+    """Verify LiteLLM returns ABSTAIN with empty citations when evidence cannot answer."""
+    import json
+
+    from src.adapters.generation.litellm_adapter import LiteLLMGenerationAdapter
+
+    payload = {
+        "behavior": "abstain",
+        "answer": "The provided documentation does not cover executive compensation.",
+        "cited_chunk_ids": ["DOC-ENG-001#c0"],
+    }
+    mock_resp = MagicMock()
+    mock_resp.choices = [MagicMock(message=MagicMock(content=json.dumps(payload)))]
+    mock_completion.return_value = mock_resp
+
+    adapter = LiteLLMGenerationAdapter(model_name="gemini/gemini-1.5-flash")
+    result = adapter.generate(
+        query="What are the executive salary bands?",
+        context=sample_evidence,
+        user_id="user-123",
+    )
+
+    assert result.behavior == BehaviorEnum.ABSTAIN
+    assert result.citations == []
+
+
+@patch("litellm.completion")
+def test_litellm_clarify_on_conflicting_active_policies(
+    mock_completion: MagicMock,
+    sample_evidence: list[RetrievedChunk],
+) -> None:
+    """Verify LiteLLM returns dynamic CLARIFY response with empty citations."""
+    import json
+
+    from src.adapters.generation.litellm_adapter import LiteLLMGenerationAdapter
+
+    payload = {
+        "behavior": "clarify",
+        "answer": "Do you mean the privacy policy (72 hours) or the supplier code (48 hours)?",
+        "cited_chunk_ids": [],
+    }
+    mock_resp = MagicMock()
+    mock_resp.choices = [MagicMock(message=MagicMock(content=json.dumps(payload)))]
+    mock_completion.return_value = mock_resp
+
+    adapter = LiteLLMGenerationAdapter(model_name="gemini/gemini-1.5-flash")
+    result = adapter.generate(
+        query="What is the notification deadline?",
+        context=sample_evidence,
+        user_id="user-123",
+    )
+
+    assert result.behavior == BehaviorEnum.CLARIFY
+    assert result.citations == []
+    assert "privacy policy" in result.answer
+
+
+@patch("litellm.completion")
+def test_litellm_drops_hallucinated_citations_and_abstains_if_none_valid(
+    mock_completion: MagicMock,
+    sample_evidence: list[RetrievedChunk],
+) -> None:
+    """Verify ground_answer degrades to ABSTAIN when no cited chunk exists in authorized context."""
+    import json
+
+    from src.adapters.generation.litellm_adapter import LiteLLMGenerationAdapter
+
+    payload = {
+        "behavior": "ground_answer",
+        "answer": "Claim based on unverified document.",
+        "cited_chunk_ids": ["DOC-HR-999#c0"],
+    }
+    mock_resp = MagicMock()
+    mock_resp.choices = [MagicMock(message=MagicMock(content=json.dumps(payload)))]
+    mock_completion.return_value = mock_resp
+
+    adapter = LiteLLMGenerationAdapter(model_name="gemini/gemini-1.5-flash")
+    result = adapter.generate(
+        query="What options configure awslogs?",
+        context=sample_evidence,
+        user_id="user-123",
+    )
+
+    assert result.behavior == BehaviorEnum.ABSTAIN
+    assert result.citations == []
+
+
+@patch("litellm.completion")
+def test_litellm_invalid_structured_payload_raises_provider_error(
+    mock_completion: MagicMock,
+    sample_evidence: list[RetrievedChunk],
+) -> None:
+    """Verify non-JSON model output raises GenerationProviderError."""
+    from src.adapters.generation.litellm_adapter import LiteLLMGenerationAdapter
+
+    mock_resp = MagicMock()
+    mock_resp.choices = [MagicMock(message=MagicMock(content="not valid json"))]
+    mock_completion.return_value = mock_resp
+
+    adapter = LiteLLMGenerationAdapter(model_name="gemini/gemini-1.5-flash")
+    with pytest.raises(GenerationProviderError, match="structured response"):
+        adapter.generate(
+            query="What options configure awslogs?",
+            context=sample_evidence,
+            user_id="user-123",
+        )
 
 
 @patch("litellm.completion")
@@ -180,11 +297,18 @@ def test_litellm_completion_enforces_timeout_and_zero_retries(
     mock_completion: MagicMock,
     sample_evidence: list[RetrievedChunk],
 ) -> None:
-    """Verify LiteLLM calls pass explicit timeout and num_retries=0 per FR-012."""
+    """Verify LiteLLM calls pass explicit timeout, response_format, and num_retries=0."""
+    import json
+
     from src.adapters.generation.litellm_adapter import LiteLLMGenerationAdapter
 
+    payload = {
+        "behavior": "ground_answer",
+        "answer": "Answer text.",
+        "cited_chunk_ids": ["DOC-ENG-001#c0"],
+    }
     mock_resp = MagicMock()
-    mock_resp.choices = [MagicMock(message=MagicMock(content="Answer text."))]
+    mock_resp.choices = [MagicMock(message=MagicMock(content=json.dumps(payload)))]
     mock_completion.return_value = mock_resp
 
     adapter = LiteLLMGenerationAdapter(model_name="gemini/gemini-1.5-flash", timeout=7.5)
@@ -197,6 +321,8 @@ def test_litellm_completion_enforces_timeout_and_zero_retries(
     _, kwargs = mock_completion.call_args
     assert kwargs["timeout"] == 7.5
     assert kwargs["num_retries"] == 0
+    assert kwargs["drop_params"] is True
+    assert "response_format" in kwargs
 
     mock_completion.side_effect = TimeoutError("Provider request timed out")
     with pytest.raises(TimeoutError, match="timed out"):
@@ -205,3 +331,36 @@ def test_litellm_completion_enforces_timeout_and_zero_retries(
             context=sample_evidence,
             user_id="user-123",
         )
+
+
+@patch("litellm.completion")
+def test_litellm_forwards_explicit_api_key_when_configured(
+    mock_completion: MagicMock,
+    sample_evidence: list[RetrievedChunk],
+) -> None:
+    """Verify explicit api_key is forwarded to LiteLLM without exposing it in repr."""
+    import json
+
+    from src.adapters.generation.litellm_adapter import LiteLLMGenerationAdapter
+
+    payload = {
+        "behavior": "ground_answer",
+        "answer": "Answer text.",
+        "cited_chunk_ids": ["DOC-ENG-001#c0"],
+    }
+    mock_resp = MagicMock()
+    mock_resp.choices = [MagicMock(message=MagicMock(content=json.dumps(payload)))]
+    mock_completion.return_value = mock_resp
+
+    adapter = LiteLLMGenerationAdapter(
+        model_name="gemini/gemini-3.8-flash",
+        api_key="test-key-value",
+    )
+    adapter.generate(
+        query="What options configure awslogs?",
+        context=sample_evidence,
+        user_id="user-123",
+    )
+
+    _, kwargs = mock_completion.call_args
+    assert kwargs["api_key"] == "test-key-value"

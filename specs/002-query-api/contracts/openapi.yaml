@@ -4,6 +4,18 @@ info:
   description: Contract-First HTTP specification for enterprise governed knowledge retrieval and grounded generation.
   version: 0.1.0
 paths:
+  /healthz:
+    get:
+      summary: Liveness and readiness probe
+      description: Return service process health status without granting access or skipping retrieval.
+      operationId: healthcheck
+      responses:
+        '200':
+          description: Service process is alive and ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
   /query:
     post:
       summary: Execute governed knowledge query
@@ -86,10 +98,12 @@ components:
       properties:
         doc_id:
           type: string
+          pattern: ^DOC-[A-Z]{2,4}-[0-9]{3}$
           description: Parent document identifier.
           example: DOC-ENG-001
         chunk_id:
           type: string
+          pattern: ^DOC-[A-Z]{2,4}-[0-9]{3}#c[0-9]+$
           description: Specific chunk excerpt identifier.
           example: DOC-ENG-001#c0
       additionalProperties: false
@@ -147,6 +161,17 @@ components:
         error_code:
           type: string
           description: Standard error category code.
+      additionalProperties: false
+
+    HealthResponse:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          description: Operational health status of the service process.
+          example: ok
       additionalProperties: false
 
     ValidationError:

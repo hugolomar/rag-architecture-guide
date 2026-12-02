@@ -53,8 +53,13 @@ def test_qdrant_adapter_ensure_collection_and_upsert(qdrant_client: QdrantClient
     adapter = QdrantStorageAdapter(client=qdrant_client, vector_size=VECTOR_SIZE)
     collection_name = "test_governed_docs"
 
-    # 1. Initialize collection (calling twice verifies idempotency)
+    # 1. Initialize collection and verify payload indexes exist immediately on first creation
     adapter.ensure_collection(collection_name)
+    initial_info = qdrant_client.get_collection(collection_name)
+    expected_indexed_fields = {"doc_id", "allowed_groups", "status", "department", "classification"}
+    assert expected_indexed_fields.issubset(set(initial_info.payload_schema.keys()))
+
+    # Calling a second time verifies idempotency and parity enforcement
     adapter.ensure_collection(collection_name)
     collection_info = qdrant_client.get_collection(collection_name)
     assert collection_info.config.params.vectors is not None
