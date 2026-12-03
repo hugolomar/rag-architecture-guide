@@ -1,11 +1,9 @@
 """FastEmbed vectorization adapter implementing EmbedderPort.
 
-Generates dual representations for hybrid search:
-- Dense: BAAI/bge-large-en-v1.5 (1024 dimensions, ONNX runtime)
-- Sparse: Qdrant/bm25 (lexical token weights)
+Generates dual representations for hybrid search using configurable dense ONNX
+embeddings and sparse lexical BM25 token weights.
 """
 
-import os
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -15,11 +13,10 @@ from src.domain.models import GovernedChunk, VectorizedChunk
 from src.domain.ports.embeddings import EmbedderPort
 
 
-def _resolve_fastembed_cache_dir() -> str:
-    """Resolve persistent FastEmbed cache directory from environment or user home."""
-    configured = os.getenv("FASTEMBED_CACHE_PATH", "").strip()
-    if configured:
-        return configured
+def _resolve_fastembed_cache_dir(cache_dir: str | None = None) -> str:
+    """Resolve persistent FastEmbed cache directory from explicit path or user home."""
+    if cache_dir is not None and cache_dir.strip():
+        return cache_dir.strip()
     return str(Path.home() / ".cache" / "fastembed")
 
 
@@ -28,10 +25,12 @@ class FastEmbedAdapter(EmbedderPort):
 
     def __init__(
         self,
-        dense_model_name: str = "BAAI/bge-large-en-v1.5",
-        sparse_model_name: str = "Qdrant/bm25",
+        dense_model_name: str,
+        sparse_model_name: str,
         dimension: int | None = None,
         batch_size: int = 32,
+        cache_dir: str | None = None,
+        threads: int | None = None,
     ) -> None:
         """Initialize the FastEmbed models with lazy loading.
 
@@ -40,8 +39,10 @@ class FastEmbedAdapter(EmbedderPort):
             sparse_model_name: Identifier for sparse BM25 model.
             dimension: Optional vector dimension. If None, auto-resolved from FastEmbed registry.
             batch_size: Number of text chunks per inference batch. Default is 32 to bound
-                peak process memory below 1.2 GB and prevent CPU cache thrashing on 1024-dim
+                peak process memory below 1.2 GB and prevent CPU cache thrashing on large
                 transformer models (FastEmbed's default of 256 spikes RAM beyond 13 GB on CPU).
+            cache_dir: Optional persistent directory for pre-cached FastEmbed ONNX weights.
+            threads: Optional ONNX Runtime CPU thread count for inference.
         """
         self._dense_model_name = dense_model_name
         self._sparse_model_name = sparse_model_name
@@ -49,7 +50,8 @@ class FastEmbedAdapter(EmbedderPort):
             dimension if dimension is not None else self._resolve_dimension(dense_model_name)
         )
         self.batch_size = batch_size
-        self._cache_dir = _resolve_fastembed_cache_dir()
+        self._cache_dir = _resolve_fastembed_cache_dir(cache_dir)
+        self._threads = threads
         self._dense_model: TextEmbedding | None = None
         self._sparse_model: SparseTextEmbedding | None = None
 
@@ -87,6 +89,7 @@ class FastEmbedAdapter(EmbedderPort):
                 self._dense_model = TextEmbedding(
                     model_name=self.dense_model_name,
                     cache_dir=self._cache_dir,
+                    threads=self._threads,
                 )
             except Exception as exc:
                 raise RuntimeError(
@@ -104,6 +107,7 @@ class FastEmbedAdapter(EmbedderPort):
                 self._sparse_model = SparseTextEmbedding(
                     model_name=self.sparse_model_name,
                     cache_dir=self._cache_dir,
+                    threads=self._threads,
                 )
             except Exception as exc:
                 raise RuntimeError(
@@ -119,7 +123,7 @@ class FastEmbedAdapter(EmbedderPort):
         _ = self.sparse_model
 
     def embed_dense(self, texts: list[str]) -> list[list[float]]:
-        """Generate 1024-dimensional dense semantic vectors.
+        """Generate dense semantic vectors matching the configured model dimension.
 
         Args:
             texts: List of strings to embed.

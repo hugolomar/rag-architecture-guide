@@ -105,12 +105,12 @@ def run_ingestion_pipeline(
 
         # 5. Storage Persistence (Qdrant Point Upsert)
         with telemetry.start_stage_span("storage.upsert") as span:
-            storage.ensure_collection(config.qdrant_collection_name)
-            total_upserted = storage.upsert_chunks(config.qdrant_collection_name, vectorized_chunks)
+            storage.ensure_collection(config.qdrant_collection)
+            total_upserted = storage.upsert_chunks(config.qdrant_collection, vectorized_chunks)
             span.set_attribute("points_upserted", total_upserted)
             telemetry.log(
                 "INFO",
-                f"Upserted {total_upserted} points into Qdrant collection '{config.qdrant_collection_name}'",
+                f"Upserted {total_upserted} points into Qdrant collection '{config.qdrant_collection}'",
                 stage="storage",
                 chunks_indexed=total_upserted,
             )

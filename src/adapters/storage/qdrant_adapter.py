@@ -23,32 +23,23 @@ class QdrantStorageAdapter(ChunkStorageWriterPort):
 
     def __init__(
         self,
+        client: QdrantClient,
         vector_size: int,
-        host: str = "localhost",
-        port: int = 6333,
-        client: QdrantClient | None = None,
-        dense_model_name: str = "BAAI/bge-large-en-v1.5",
-        sparse_model_name: str = "Qdrant/bm25",
-        timeout: int = 120,
+        dense_model_name: str,
+        sparse_model_name: str,
     ) -> None:
-        """Initialize with target vector dimensionality and either client or connection parameters.
+        """Initialize with an active QdrantClient, target dimensionality, and model identities.
 
         Args:
+            client: Connected QdrantClient instance.
             vector_size: Dimensionality of dense vectors to be stored in collections.
-            host: Qdrant service host.
-            port: Qdrant REST port.
-            client: Optional injected QdrantClient (useful for testing or in-memory mode).
             dense_model_name: Canonical identifier of the dense embedding model.
             sparse_model_name: Canonical identifier of the sparse embedding model.
-            timeout: Request timeout in seconds passed to QdrantClient for batch writes.
         """
+        self.client = client
         self.vector_size = vector_size
         self.dense_model_name = dense_model_name
         self.sparse_model_name = sparse_model_name
-        if client is not None:
-            self.client = client
-        else:
-            self.client = QdrantClient(host=host, port=port, timeout=timeout)
 
     def ensure_collection(self, collection_name: str) -> None:
         """Create collection with model metadata and payload indexes, or verify parity.

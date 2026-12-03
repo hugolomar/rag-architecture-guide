@@ -7,12 +7,16 @@ with strict exit code handling.
 
 import sys
 
+from qdrant_client import QdrantClient
+
 from src.adapters.embeddings.fastembed_adapter import FastEmbedAdapter
 from src.adapters.storage.qdrant_adapter import QdrantStorageAdapter
 from src.adapters.telemetry.otel_emitter import TelemetryManager
 from src.ingestion.chunker import TablePreservingChunker
 from src.ingestion.config import IngestionConfig
 from src.ingestion.pipeline import run_ingestion_pipeline
+
+QDRANT_WRITE_TIMEOUT_SECONDS = 120
 
 
 def main() -> int:
@@ -32,11 +36,18 @@ def main() -> int:
         # The core orchestrator (src.ingestion.pipeline) requires zero modifications.
         embedder = FastEmbedAdapter(
             dense_model_name=config.dense_model_name,
+            sparse_model_name=config.sparse_model_name,
             batch_size=config.embedding_batch_size,
+            cache_dir=config.fastembed_cache_path,
+            threads=config.embedding_threads,
         )
-        storage = QdrantStorageAdapter(
+        qdrant_client = QdrantClient(
             host=config.qdrant_host,
             port=config.qdrant_port,
+            timeout=QDRANT_WRITE_TIMEOUT_SECONDS,
+        )
+        storage = QdrantStorageAdapter(
+            client=qdrant_client,
             vector_size=embedder.dimension,
             dense_model_name=embedder.dense_model_name,
             sparse_model_name=embedder.sparse_model_name,

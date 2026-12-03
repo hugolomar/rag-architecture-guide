@@ -39,7 +39,12 @@ def qdrant_client() -> Iterator[QdrantClient]:
 
 def test_qdrant_adapter_inherits_from_port(qdrant_client: QdrantClient) -> None:
     """Verify that QdrantStorageAdapter strictly satisfies ChunkStorageWriterPort."""
-    adapter = QdrantStorageAdapter(client=qdrant_client, vector_size=VECTOR_SIZE)
+    adapter = QdrantStorageAdapter(
+        client=qdrant_client,
+        vector_size=VECTOR_SIZE,
+        dense_model_name="BAAI/bge-large-en-v1.5",
+        sparse_model_name="Qdrant/bm25",
+    )
     assert isinstance(adapter, ChunkStorageWriterPort)
 
 
@@ -50,7 +55,12 @@ def test_qdrant_adapter_inherits_from_port(qdrant_client: QdrantClient) -> None:
 
 def test_qdrant_adapter_ensure_collection_and_upsert(qdrant_client: QdrantClient) -> None:
     """Verify collection initialization, named dual-vector upsert, and payload retrieval."""
-    adapter = QdrantStorageAdapter(client=qdrant_client, vector_size=VECTOR_SIZE)
+    adapter = QdrantStorageAdapter(
+        client=qdrant_client,
+        vector_size=VECTOR_SIZE,
+        dense_model_name="BAAI/bge-large-en-v1.5",
+        sparse_model_name="Qdrant/bm25",
+    )
     collection_name = "test_governed_docs"
 
     # 1. Initialize collection and verify payload indexes exist immediately on first creation

@@ -6,9 +6,9 @@ enforcing structured classification across grounded answers, abstention, and
 policy clarification with deterministic citation filtering.
 """
 
+import os
 from typing import Any, Literal
 
-import litellm
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from src.domain.enums import BehaviorEnum
@@ -41,10 +41,11 @@ class LiteLLMGenerationAdapter(GenerationPort):
 
     def __init__(
         self,
-        model_name: str = "gemini/gemini-3.8-flash",
+        model_name: str,
         temperature: float = 0.0,
         timeout: float = 10.0,
         api_key: str | None = None,
+        local_model_cost_map: bool = True,
     ) -> None:
         """Initialize the LiteLLM adapter.
 
@@ -53,11 +54,23 @@ class LiteLLMGenerationAdapter(GenerationPort):
             temperature: Sampling temperature (default 0.0 for deterministic grounding).
             timeout: Request timeout in seconds passed directly to LiteLLM.
             api_key: Optional provider API key passed directly to LiteLLM.
+            local_model_cost_map: Whether to force LiteLLM's bundled cost map without remote fetch.
         """
         self.model_name = model_name
         self.temperature = temperature
         self.timeout = timeout
         self._api_key = api_key.strip() if api_key and api_key.strip() else None
+        self.local_model_cost_map = local_model_cost_map
+        os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "true" if local_model_cost_map else "false"
+
+    def warmup(self) -> None:
+        """Eagerly import LiteLLM during service startup so first query avoids cold-import latency."""
+        os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = (
+            "true" if self.local_model_cost_map else "false"
+        )
+        import litellm
+
+        _ = litellm
 
     def build_prompt(self, query: str, context: list[RetrievedChunk]) -> str:
         """Construct the prompt isolating evidence text within protective boundaries.
@@ -140,6 +153,8 @@ class LiteLLMGenerationAdapter(GenerationPort):
         ]
 
         try:
+            import litellm
+
             completion_kwargs: dict[str, Any] = {
                 "model": self.model_name,
                 "messages": messages,

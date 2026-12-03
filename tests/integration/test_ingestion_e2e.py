@@ -76,10 +76,15 @@ def test_end_to_end_batch_ingestion(tmp_path: Path) -> None:
     config = IngestionConfig(
         RAG_DATA_DIR=raw_dir,
         RAG_MANIFEST_PATH=manifest_path,
-        QDRANT_COLLECTION_NAME="e2e_governed_docs",
+        QDRANT_COLLECTION="e2e_governed_docs",
     )
 
-    embedder = FastEmbedAdapter()
+    embedder = FastEmbedAdapter(
+        dense_model_name=config.dense_model_name,
+        sparse_model_name=config.sparse_model_name,
+        batch_size=config.embedding_batch_size,
+        cache_dir=config.fastembed_cache_path,
+    )
     try:
         # Eagerly probe models to detect missing local weights in offline/sandboxed environments
         _ = embedder.dense_model

@@ -164,26 +164,45 @@ class QdrantRetrievalAdapter(RetrievalPort):
         for point in query_response.points:
             payload: dict[str, Any] = point.payload or {}
             chunk_id = str(payload.get("chunk_id", point.id))
-            doc_id = str(payload.get("doc_id", ""))
+            raw_doc_id = payload.get("doc_id")
+            raw_allowed_groups = payload.get("allowed_groups")
+            raw_status = payload.get("status")
+            raw_department = payload.get("department")
+            raw_classification = payload.get("classification")
+
+            if (
+                not isinstance(raw_doc_id, str)
+                or not raw_doc_id.strip()
+                or not isinstance(raw_allowed_groups, list)
+                or not raw_allowed_groups
+                or not isinstance(raw_status, str)
+                or not isinstance(raw_department, str)
+                or not isinstance(raw_classification, str)
+            ):
+                raise RetrievalProviderError(
+                    f"Retrieved point '{chunk_id}' is missing required governance metadata"
+                )
+
             text = str(payload.get("text", ""))
             score = float(point.score) if point.score is not None else 0.0
-            allowed_groups = [str(g) for g in payload.get("allowed_groups", [])]
-            raw_status = str(payload.get("status", LifecycleStatus.CURRENT))
-            raw_department = str(payload.get("department", Department.ENGINEERING))
-            raw_classification = str(payload.get("classification", Classification.INTERNAL))
 
-            retrieved.append(
-                RetrievedChunk(
-                    chunk_id=chunk_id,
-                    doc_id=doc_id,
-                    text=text,
-                    score=score,
-                    allowed_groups=allowed_groups,
-                    status=LifecycleStatus(raw_status),
-                    department=Department(raw_department),
-                    classification=Classification(raw_classification),
+            try:
+                retrieved.append(
+                    RetrievedChunk(
+                        chunk_id=chunk_id,
+                        doc_id=raw_doc_id,
+                        text=text,
+                        score=score,
+                        allowed_groups=[IdPGroup(str(g)) for g in raw_allowed_groups],
+                        status=LifecycleStatus(raw_status),
+                        department=Department(raw_department),
+                        classification=Classification(raw_classification),
+                    )
                 )
-            )
+            except ValueError as exc:
+                raise RetrievalProviderError(
+                    f"Retrieved point '{chunk_id}' contains invalid governance metadata: {exc}"
+                ) from exc
 
         # Enforce lifecycle ordering: current documents take precedence over superseded/deprecated (FR-014)
         retrieved.sort(

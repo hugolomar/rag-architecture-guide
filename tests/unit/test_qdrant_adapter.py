@@ -1,7 +1,7 @@
 """Unit tests for QdrantStorageAdapter collection initialization and index setup."""
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 from httpx import Headers
@@ -110,8 +110,92 @@ def test_ensure_collection_raises_on_model_identity_mismatch() -> None:
         adapter.ensure_collection("governed_documents")
 
 
-def test_qdrant_storage_adapter_passes_batch_timeout() -> None:
-    """Verify QdrantStorageAdapter configures a non-default batch timeout on QdrantClient."""
-    with patch("src.adapters.storage.qdrant_adapter.QdrantClient") as mock_qdrant_cls:
-        QdrantStorageAdapter(vector_size=384, host="qdrant", port=6333)
-        mock_qdrant_cls.assert_called_once_with(host="qdrant", port=6333, timeout=120)
+# ==========================================
+# RETRIEVAL GOVERNANCE PAYLOAD VALIDATION
+# ==========================================
+
+
+@pytest.mark.parametrize(
+    "corrupt_payload",
+    [
+        {
+            "chunk_id": "DOC-ENG-001#c0",
+            "doc_id": "DOC-ENG-001",
+            "text": "Missing status field.",
+            "allowed_groups": ["engineering-core"],
+            "department": "Engineering",
+            "classification": "internal",
+        },
+        {
+            "chunk_id": "DOC-ENG-001#c0",
+            "doc_id": "DOC-ENG-001",
+            "text": "Missing department field.",
+            "allowed_groups": ["engineering-core"],
+            "status": "current",
+            "classification": "internal",
+        },
+        {
+            "chunk_id": "DOC-ENG-001#c0",
+            "doc_id": "DOC-ENG-001",
+            "text": "Missing classification field.",
+            "allowed_groups": ["engineering-core"],
+            "status": "current",
+            "department": "Engineering",
+        },
+        {
+            "chunk_id": "DOC-ENG-001#c0",
+            "doc_id": "DOC-ENG-001",
+            "text": "Empty allowed_groups.",
+            "allowed_groups": [],
+            "status": "current",
+            "department": "Engineering",
+            "classification": "internal",
+        },
+        {
+            "chunk_id": "DOC-ENG-001#c0",
+            "doc_id": "DOC-ENG-001",
+            "text": "Invalid status value.",
+            "allowed_groups": ["engineering-core"],
+            "status": "unknown-lifecycle",
+            "department": "Engineering",
+            "classification": "internal",
+        },
+    ],
+)
+def test_retrieval_adapter_rejects_missing_or_invalid_governance_metadata(
+    corrupt_payload: dict[str, object],
+) -> None:
+    """Verify QdrantRetrievalAdapter fails loudly instead of inventing default governance fields."""
+    from src.adapters.retrieval.qdrant_retrieval import QdrantRetrievalAdapter
+    from src.domain.enums import IdPGroup
+    from src.domain.exceptions import RetrievalProviderError
+
+    mock_embedder = MagicMock()
+    mock_embedder.dimension = 384
+    mock_embedder.dense_model_name = "BAAI/bge-small-en-v1.5"
+    mock_embedder.sparse_model_name = "Qdrant/bm25"
+    mock_embedder.embed_dense.return_value = [[0.1] * 384]
+    mock_embedder.embed_sparse.return_value = [([1], [1.0])]
+
+    mock_client = MagicMock()
+    mock_client.get_collection.return_value = SimpleNamespace(
+        config=SimpleNamespace(
+            params=SimpleNamespace(vectors={"dense": SimpleNamespace(size=384)}),
+            metadata={
+                "dense_model_name": "BAAI/bge-small-en-v1.5",
+                "sparse_model_name": "Qdrant/bm25",
+            },
+        )
+    )
+    mock_client.query_points.return_value = SimpleNamespace(
+        points=[SimpleNamespace(id="pt-1", score=0.9, payload=corrupt_payload)]
+    )
+
+    adapter = QdrantRetrievalAdapter(
+        client=mock_client,
+        embedder=mock_embedder,
+        collection_name="governed_documents",
+    )
+
+    with pytest.raises(RetrievalProviderError, match="governance metadata"):
+        adapter.retrieve("Docker networking", {IdPGroup.ENGINEERING_CORE}, top_k=3)

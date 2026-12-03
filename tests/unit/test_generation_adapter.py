@@ -364,3 +364,40 @@ def test_litellm_forwards_explicit_api_key_when_configured(
 
     _, kwargs = mock_completion.call_args
     assert kwargs["api_key"] == "test-key-value"
+
+
+def test_litellm_adapter_configures_local_model_cost_map_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify local_model_cost_map setting updates LITELLM_LOCAL_MODEL_COST_MAP."""
+    import os
+
+    from src.adapters.generation.litellm_adapter import LiteLLMGenerationAdapter
+
+    monkeypatch.delenv("LITELLM_LOCAL_MODEL_COST_MAP", raising=False)
+    LiteLLMGenerationAdapter(model_name="gemini/gemini-3.8-flash", local_model_cost_map=True)
+    assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "true"
+
+    LiteLLMGenerationAdapter(model_name="gemini/gemini-3.8-flash", local_model_cost_map=False)
+    assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "false"
+
+
+def test_litellm_adapter_warmup_preloads_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify warmup() eagerly imports litellm with local cost map configured."""
+    import os
+    import sys
+    from types import ModuleType
+
+    from src.adapters.generation.litellm_adapter import LiteLLMGenerationAdapter
+
+    dummy_litellm = ModuleType("litellm")
+    monkeypatch.setitem(sys.modules, "litellm", dummy_litellm)
+    monkeypatch.delenv("LITELLM_LOCAL_MODEL_COST_MAP", raising=False)
+
+    adapter = LiteLLMGenerationAdapter(
+        model_name="gemini/gemini-3.8-flash",
+        local_model_cost_map=True,
+    )
+    adapter.warmup()
+
+    assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "true"

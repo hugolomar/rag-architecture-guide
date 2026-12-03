@@ -31,7 +31,10 @@ def test_dense_model_initialization_failure_raises_actionable_runtime_error(
     """Verify that dense model loading errors raise a RuntimeError with cache instructions."""
     mock_text_embedding.side_effect = ConnectionError("Could not reach HuggingFace Hub")  # type: ignore[attr-defined]
 
-    adapter = FastEmbedAdapter(dense_model_name="BAAI/bge-large-en-v1.5")
+    adapter = FastEmbedAdapter(
+        dense_model_name="BAAI/bge-large-en-v1.5",
+        sparse_model_name="Qdrant/bm25",
+    )
 
     with pytest.raises(
         RuntimeError,
@@ -47,7 +50,10 @@ def test_sparse_model_initialization_failure_raises_actionable_runtime_error(
     """Verify that sparse model loading errors raise a RuntimeError with cache instructions."""
     mock_sparse_embedding.side_effect = FileNotFoundError("Missing tokenizer.json")  # type: ignore[attr-defined]
 
-    adapter = FastEmbedAdapter(sparse_model_name="Qdrant/bm25")
+    adapter = FastEmbedAdapter(
+        dense_model_name="BAAI/bge-small-en-v1.5",
+        sparse_model_name="Qdrant/bm25",
+    )
 
     with pytest.raises(
         RuntimeError,
@@ -70,31 +76,38 @@ def test_fastembed_adapter_resolves_dimensions_from_registry(
     expected_dimension: int,
 ) -> None:
     """Verify that FastEmbedAdapter auto-resolves dimension from model registry."""
-    adapter = FastEmbedAdapter(dense_model_name=model_name)
+    adapter = FastEmbedAdapter(
+        dense_model_name=model_name,
+        sparse_model_name="Qdrant/bm25",
+    )
     assert adapter.dimension == expected_dimension
 
 
 def test_fastembed_adapter_uses_explicit_dimension_override() -> None:
     """Verify that explicit dimension parameter takes precedence over auto-resolution."""
-    adapter = FastEmbedAdapter(dense_model_name="BAAI/bge-small-en-v1.5", dimension=512)
+    adapter = FastEmbedAdapter(
+        dense_model_name="BAAI/bge-small-en-v1.5",
+        sparse_model_name="Qdrant/bm25",
+        dimension=512,
+    )
     assert adapter.dimension == 512
 
 
 def test_fastembed_adapter_dimension_property() -> None:
     """Verify that FastEmbedAdapter exposes its configured vector dimension without loading models."""
-    adapter = FastEmbedAdapter(dimension=1024)
+    adapter = FastEmbedAdapter(
+        dense_model_name="BAAI/bge-large-en-v1.5",
+        sparse_model_name="Qdrant/bm25",
+        dimension=1024,
+    )
     assert adapter.dimension == 1024
 
 
-def test_fastembed_cache_dir_prefers_env_and_defaults_to_home_cache(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Verify persistent FastEmbed cache resolution avoids volatile /tmp defaults."""
-    monkeypatch.delenv("FASTEMBED_CACHE_PATH", raising=False)
-    assert _resolve_fastembed_cache_dir() == str(Path.home() / ".cache" / "fastembed")
-
-    monkeypatch.setenv("FASTEMBED_CACHE_PATH", "/custom/models/cache")
-    assert _resolve_fastembed_cache_dir() == "/custom/models/cache"
+def test_fastembed_cache_dir_prefers_injected_path_and_defaults_to_home_cache() -> None:
+    """Verify persistent FastEmbed cache resolution uses injected path or home cache."""
+    assert _resolve_fastembed_cache_dir(None) == str(Path.home() / ".cache" / "fastembed")
+    assert _resolve_fastembed_cache_dir("  ") == str(Path.home() / ".cache" / "fastembed")
+    assert _resolve_fastembed_cache_dir("/custom/models/cache") == "/custom/models/cache"
 
 
 def test_corpus_cache_hash_invalidates_on_corpus_or_model_change(tmp_path: Path) -> None:
@@ -141,3 +154,24 @@ def test_fastembed_adapter_warmup_eagerly_loads_both_models(
 
     mock_text_embedding.assert_called_once()  # type: ignore[attr-defined]
     mock_sparse_embedding.assert_called_once()  # type: ignore[attr-defined]
+
+
+@patch("src.adapters.embeddings.fastembed_adapter.SparseTextEmbedding")
+@patch("src.adapters.embeddings.fastembed_adapter.TextEmbedding")
+def test_fastembed_adapter_forwards_explicit_threads_cap(
+    mock_text_embedding: object,
+    mock_sparse_embedding: object,
+) -> None:
+    """Verify configured ONNX thread cap is forwarded to both FastEmbed models."""
+    adapter = FastEmbedAdapter(
+        dense_model_name="BAAI/bge-small-en-v1.5",
+        sparse_model_name="Qdrant/bm25",
+        threads=2,
+    )
+
+    adapter.warmup()
+
+    _, dense_kwargs = mock_text_embedding.call_args  # type: ignore[attr-defined]
+    _, sparse_kwargs = mock_sparse_embedding.call_args  # type: ignore[attr-defined]
+    assert dense_kwargs["threads"] == 2
+    assert sparse_kwargs["threads"] == 2

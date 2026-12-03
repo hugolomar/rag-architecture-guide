@@ -9,6 +9,7 @@ source_modules =
     src.domain
 forbidden_modules =
     src.adapters
+    src.config
     src.ingestion
     src.api
     src.orchestration
@@ -41,6 +42,7 @@ forbidden_modules =
     src.adapters.generation
     src.adapters.auth
     src.api
+    src.config
     qdrant_client
     fastembed
     litellm

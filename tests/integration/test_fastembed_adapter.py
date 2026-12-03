@@ -9,11 +9,22 @@ import math
 import pytest
 
 from src.adapters.embeddings.fastembed_adapter import FastEmbedAdapter
+from src.config import SharedVectorSettings
 from src.domain.enums import Classification, Department, IdPGroup, LifecycleStatus
 from src.domain.models import GovernedChunk
 from src.domain.ports.embeddings import EmbedderPort
 
 pytestmark = pytest.mark.integration
+
+
+def _build_embedder() -> FastEmbedAdapter:
+    """Build FastEmbedAdapter from shared vector settings."""
+    settings = SharedVectorSettings()
+    return FastEmbedAdapter(
+        dense_model_name=settings.dense_model_name,
+        sparse_model_name=settings.sparse_model_name,
+        cache_dir=settings.fastembed_cache_path,
+    )
 
 
 # ==============================================================================
@@ -24,7 +35,7 @@ pytestmark = pytest.mark.integration
 @pytest.fixture(scope="module")
 def embedder() -> FastEmbedAdapter:
     """Initialize FastEmbed adapter once for all tests in this module."""
-    adapter = FastEmbedAdapter()
+    adapter = _build_embedder()
     try:
         # Eagerly probe models to detect missing local weights in offline/sandboxed environments
         _ = adapter.dense_model
@@ -39,7 +50,7 @@ def embedder() -> FastEmbedAdapter:
 
 def test_fastembed_inherits_from_embedder_port() -> None:
     """Verify that FastEmbedAdapter strictly satisfies the EmbedderPort contract."""
-    assert isinstance(FastEmbedAdapter(), EmbedderPort)
+    assert isinstance(_build_embedder(), EmbedderPort)
 
 
 # ==============================================================================
@@ -104,7 +115,7 @@ def test_vectorize_chunks_full_contract(embedder: FastEmbedAdapter) -> None:
 
 def test_empty_batch_handling() -> None:
     """Verify graceful empty batch handling across all adapter methods."""
-    adapter = FastEmbedAdapter()
+    adapter = _build_embedder()
     assert adapter.embed_dense([]) == []
     assert adapter.embed_sparse([]) == []
     assert adapter.vectorize_chunks([]) == []
