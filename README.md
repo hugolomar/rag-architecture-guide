@@ -28,7 +28,7 @@ graph TD
     API["RAG API (Runtime Plane)<br/>Python 3.14 / FastAPI · Resolves caller · Hybrid search · Generates"]
     Harness["Evaluation Harness<br/>pytest · Evaluates identical domain retrieval & generation ports"]
     Qdrant[("Qdrant Vector Store<br/>Dense + Sparse BM25 vectors<br/>Pre-inference ACL & status filtering")]
-    Observability["Observability & Telemetry<br/>OpenTelemetry SDK · OTLP collector · Langfuse"]
+    Observability["Observability & Telemetry<br/>Active: OTel SDK (stdout JSON & spans)<br/>Deferred: OTLP collector · Grafana · Langfuse"]
   end
 
   Employee["Employee / Caller"]
@@ -67,21 +67,21 @@ graph TD
 
 ---
 
-## 🛠️ Technology Stack
+## 🛠️ Technology Stack & Milestone Scope
 
-| Concern | Technology | ADR Reference |
-| :--- | :--- | :--- |
-| **Language & Environment** | Python 3.14 (pinned) via `uv` | [ADR 0001](docs/adr/0001-python-as-primary-language.md), [ADR 0002](docs/adr/0002-uv-for-dependencies-and-environments.md) |
-| **Domain Modeling** | Pydantic v2 + `abc.ABC` behavioral ports | [ADR 0003](docs/adr/0003-shared-domain-contracts-and-boundaries.md), [ADR 0004](docs/adr/0004-strict-domain-modeling-and-validation-in-python.md) |
-| **Embeddings** | FastEmbed (in-process ONNX dense + sparse BM25) | [ADR 0005](docs/adr/0005-preprocessing-and-embeddings.md) |
-| **Vector Storage** | Qdrant (Hybrid dense + sparse, payload filtering) | [ADR 0006](docs/adr/0006-qdrant-for-hybrid-retrieval.md) |
-| **API Runtime** | FastAPI (stateless, OpenAPI contract-first) | [ADR 0007](docs/adr/0007-api-orchestration-and-http-contract.md) |
-| **LLM Gateway** | LiteLLM in-process (Google AI Studio Gemini Flash) | [ADR 0008](docs/adr/0008-llm-provider-and-gateway.md) |
-| **Identity & Access** | OIDC Bearer tokens (Keycloak for local/CI) | [ADR 0009](docs/adr/0009-runtime-security-and-trust-boundaries.md), [ADR 0010](docs/adr/0010-identity-provider-and-oidc-token-validation.md) |
-| **Observability** | OpenTelemetry SDK + OTLP + Langfuse | [ADR 0011](docs/adr/0011-observability-baseline-and-telemetry-contract.md), [ADR 0012](docs/adr/0012-telemetry-pipeline-and-backends.md), [ADR 0013](docs/adr/0013-ai-observability-and-prompt-governance.md) |
-| **Evaluation Gates** | Multi-gate policy (`dev_set`, `val_set`, `protected_set`) | [ADR 0014](docs/adr/0014-evaluation-governance-and-quality-gates.md), [ADR 0015](docs/adr/0015-evaluation-stack-and-tooling-boundaries.md) |
-| **CI Platform** | Jenkins fail-fast delivery pipeline | [ADR 0016](docs/adr/0016-jenkins-ci-platform-and-pipeline-implementation.md) |
-| **Deployment** | Multi-stage Docker containers + Compose | [ADR 0017](docs/adr/0017-local-deployment-and-container-packaging.md) |
+| Concern | Technology | ADR Reference | Current Status |
+| :--- | :--- | :--- | :--- |
+| **Language & Environment** | Python 3.14 (pinned) via `uv` | [ADR 0001](docs/adr/0001-python-as-primary-language.md), [ADR 0002](docs/adr/0002-uv-for-dependencies-and-environments.md) | **Implemented** |
+| **Domain Modeling** | Pydantic v2 + `abc.ABC` behavioral ports | [ADR 0003](docs/adr/0003-shared-domain-contracts-and-boundaries.md), [ADR 0004](docs/adr/0004-strict-domain-modeling-and-validation-in-python.md) | **Implemented** |
+| **Embeddings** | FastEmbed (in-process ONNX dense + sparse BM25) | [ADR 0005](docs/adr/0005-preprocessing-and-embeddings.md) | **Implemented** |
+| **Vector Storage** | Qdrant (Hybrid dense + sparse, payload filtering) | [ADR 0006](docs/adr/0006-qdrant-for-hybrid-retrieval.md) | **Implemented** |
+| **API Runtime** | FastAPI (stateless, OpenAPI contract-first) | [ADR 0007](docs/adr/0007-api-orchestration-and-http-contract.md) | **Implemented** |
+| **LLM Gateway** | LiteLLM in-process (Google AI Studio Gemini Flash) | [ADR 0008](docs/adr/0008-llm-provider-and-gateway.md) | **Implemented** |
+| **Identity & Access** | OIDC Bearer tokens (Keycloak for local/CI) | [ADR 0009](docs/adr/0009-runtime-security-and-trust-boundaries.md), [ADR 0010](docs/adr/0010-identity-provider-and-oidc-token-validation.md) | **Implemented** |
+| **Observability** | OpenTelemetry SDK + OTLP + Grafana stack + Langfuse | [ADR 0011](docs/adr/0011-observability-baseline-and-telemetry-contract.md), [ADR 0012](docs/adr/0012-telemetry-pipeline-and-backends.md), [ADR 0013](docs/adr/0013-ai-observability-and-prompt-governance.md) | **Partial** — OTel SDK, traces, metrics, and stdout JSON audit logs implemented (**ADR 0011**); OTel Collector / Grafana (**ADR 0012**) and Langfuse (**ADR 0013**) **Deferred** |
+| **Evaluation Gates** | Multi-gate policy (`dev_set`, `val_set`, `protected_set`) | [ADR 0014](docs/adr/0014-evaluation-governance-and-quality-gates.md), [ADR 0015](docs/adr/0015-evaluation-stack-and-tooling-boundaries.md) | **Partial** — Phase 1 deterministic suites & runners implemented (**ADR 0014**); Phase 2 RAGAS semantic gates (**ADR 0015**) **Deferred** |
+| **CI Platform** | Jenkins fail-fast delivery pipeline (`Jenkinsfile`, MkDocs, SonarQube) | [ADR 0016](docs/adr/0016-jenkins-ci-platform-and-pipeline-implementation.md) | **Deferred** (local Stage A checks implemented via `scripts/check.sh`) |
+| **Deployment** | Multi-stage Docker containers + Compose | [ADR 0017](docs/adr/0017-local-deployment-and-container-packaging.md) | **Implemented** (`qdrant`, `keycloak`, `ingestion`, `api` via `scripts/up.sh`) |
 
 ---
 
@@ -110,6 +110,7 @@ For detailed step-by-step instructions:
 ```text
 ├── data/                  # Source documents (data/raw/) and governance manifest (data/manifest.json)
 ├── src/
+│   ├── config.py          # Shared vector store, embedding, and logging settings (SharedVectorSettings)
 │   ├── domain/            # Pure business entities, enums, governance rules, and abstract ports
 │   │   ├── documents.py   # ManifestRecord, CanonicalDocument, GovernedChunk, VectorizedChunk
 │   │   ├── queries.py     # CallerContext, RetrievedChunk, Citation, GenerationResult
@@ -138,5 +139,5 @@ For detailed step-by-step instructions:
 ├── scripts/               # Quality gate runner (check.sh), stack startup (up.sh), and Keycloak seeding
 ├── tests/                 # Unit, architectural contract, and integration test suites
 ├── evals/                 # Evaluation suites (dev_set.json, val_set.json) and metrics
-└── docker/                # Multi-stage Docker packaging, Compose stack, and Keycloak dev realm
+└── docker/                # Multi-stage Dockerfiles (API, Ingestion, Keycloak), Compose stack, and dev realm
 ```

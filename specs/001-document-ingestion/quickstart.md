@@ -79,7 +79,7 @@ docker compose --env-file .env -f docker/docker-compose.yml run --rm ingestion
 ```
 
 ### Expected Output
-The process outputs structured JSON logs to stdout (host CLI defaults to collection `governed_docs` and `BAAI/bge-large-en-v1.5`; Docker Compose sets `governed_documents` and `BAAI/bge-small-en-v1.5`):
+The process outputs structured JSON logs to stdout (both host CLI and Docker Compose default to collection `governed_documents` and `BAAI/bge-small-en-v1.5`):
 ```json
 {"timestamp": "2026-11-05T17:35:01Z", "level": "INFO", "run_id": "run-b7a2e", "stage": "manifest", "message": "Validated 36 documents in manifest.json"}
 {"timestamp": "2026-11-05T17:35:02Z", "level": "INFO", "run_id": "run-b7a2e", "stage": "filter", "message": "Filtered out DOC-HR-004 (archived)"}
@@ -93,8 +93,6 @@ The process terminates with exit code `0`.
 ---
 
 ## 5. Verify Qdrant Points & Payloads
-
-*(Replace `governed_documents` with `governed_docs` if you ran `uv run python -m src.ingestion.cli` directly on the host without overriding `QDRANT_COLLECTION_NAME`.)*
 
 ### Verify collection point count:
 ```bash
@@ -110,7 +108,7 @@ curl -X POST http://localhost:6333/collections/governed_documents/points/scroll 
 ```
 
 Verify that the returned point contains:
-1. `vector.dense`: array of floats whose length equals the configured embedder dimension (`384` for Compose's `BAAI/bge-small-en-v1.5`, or `1024` for the standalone host default `BAAI/bge-large-en-v1.5`).
+1. `vector.dense`: array of floats whose length equals the configured embedder dimension (`384` for the default `BAAI/bge-small-en-v1.5`, or `1024` if configured with `BAAI/bge-large-en-v1.5`).
 2. `vector.sparse`: object with `indices` and `values`.
 3. `payload.allowed_groups`: non-empty array of valid groups.
 4. `payload.status`: either `"current"` or `"deprecated"`.

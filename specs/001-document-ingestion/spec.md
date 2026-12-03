@@ -152,7 +152,7 @@ As a platform engineer or developer, I want the retrieval store and the ingestio
 ### Key Entities
 
 - **Canonical Document**: A validated, authoritative enterprise document containing an immutable identifier (`doc_id`), file path reference, owning department, classification level, lifecycle status, and the set of groups authorized to read it (`allowed_groups`).
-- **Governed Chunk**: An individual text segment derived from a canonical document, containing the chunk text, its position metadata, and the inherited governance attributes (`doc_id`, `allowed_groups`, `status`).
+- **Governed Chunk**: An individual text segment derived from a canonical document, containing the chunk text, its position metadata, and the inherited governance attributes (`doc_id`, `allowed_groups`, `status`, `department`, `classification`).
 - **Governance Catalog**: A closed, immutable taxonomy defining permissible departments, sensitivity classifications, lifecycle stages, and identity provider group names.
 - **Dual Vector Record**: A composite data structure combining dense semantic vector weights, sparse lexical token weights, and the governed chunk payload for persistence in the retrieval index.
 - **Ingestion Batch Run**: An execution lifecycle entity identified by a unique `run_id` that tracks processing stages, document throughput, operational metrics, and final exit status.
@@ -168,7 +168,7 @@ As a platform engineer or developer, I want the retrieval store and the ingestio
 - **SC-003**: 100% of malformed manifest records or records referencing unapproved departments, classifications, statuses, or groups fail validation immediately before any storage write.
 - **SC-004**: 100% of Markdown tables in the corpus remain intact within their respective chunks, preserving header row associations with data rows.
 - **SC-005**: 100% of generated chunks carry valid, non-empty `doc_id`, `chunk_id`, `allowed_groups`, `status`, `department`, and `classification` attributes matching their source canonical document.
-- **SC-006**: 0% telemetry loss: all trace spans, log events, and execution metrics emitted during the batch run are received by the telemetry collector before process exit.
+- **SC-006**: 0% telemetry loss: all trace spans, log events, and execution metrics emitted during the batch run are flushed and shut down cleanly before process exit (with remote collector delivery wired when the OTLP exporter backend is enabled).
 - **SC-007**: The complete ingestion workflow (storage startup, manifest validation, document processing, dual indexing, and clean shutdown) completes via a single automated command without manual intervention.
 
 ---

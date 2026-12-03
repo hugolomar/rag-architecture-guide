@@ -94,11 +94,13 @@ specs/001-document-ingestion/
 
 ```text
 src/
+├── config.py                        # Shared vector store, embedding, thread, and logging settings (SharedVectorSettings)
 ├── domain/                          # Hexagonal Core (Zero external infra dependencies)
 │   ├── __init__.py
 │   ├── enums.py                     # Closed catalogs: Department, Classification, LifecycleStatus, IdPGroup
-│   ├── models.py                    # CanonicalDocument, GovernedChunk
-│   ├── manifest.py                  # Pydantic v2 validator for data/manifest.json
+│   ├── exceptions.py                # Domain and infrastructure exception hierarchy
+│   ├── models.py                    # CanonicalDocument, GovernedChunk (re-exported facade)
+│   ├── manifest.py                  # Pure in-memory validator & partitioner for parsed manifest records
 │   └── ports/                       # Cross-layer abstract behavioral contracts
 │       ├── __init__.py
 │       ├── embeddings.py            # abc.ABC: EmbedderPort (dense & sparse generation)
@@ -118,7 +120,8 @@ src/
 │
 └── ingestion/                       # Inbound Batch Ingestion Pipeline
     ├── __init__.py
-    ├── config.py                    # Pydantic Settings (paths, collection name, model names)
+    ├── config.py                    # IngestionConfig (inherits SharedVectorSettings + RAG_*, batch, OTel)
+    ├── manifest_loader.py           # Local filesystem loader verifying manifest.json and raw_dir files
     ├── parser.py                    # Markdown parser (frontmatter extraction)
     ├── chunker.py                   # Strategy contract (DocumentChunker) & table-preserving default (TablePreservingChunker)
     ├── pipeline.py                  # Domain orchestrator workflow (injected ports and chunker strategy)
@@ -126,14 +129,19 @@ src/
 
 tests/
 ├── unit/                            # Pure domain and logic tests (no network/db)
+│   ├── test_cli.py                  # Composition root CLI argument/exit-code behavior
 │   ├── test_domain_models.py        # Validates closed enums, fail loud, chunk inheritance
+│   ├── test_fastembed_initialization.py # Defensive model initialization, cache dir, and warmup checks
 │   ├── test_manifest_validation.py  # Validates data/manifest.json schema constraints
 │   ├── test_markdown_parser.py      # Frontmatter splitting and body extraction
+│   ├── test_pipeline_orchestrator.py # Ingestion pipeline orchestration with in-memory port doubles
 │   ├── test_table_chunker.py        # Verifies table header & row preservation
 │   └── test_telemetry.py            # Validates JSON logging, correlation IDs, and data hygiene
 │
 ├── contract/                        # Interface & architectural contract tests
-│   ├── test_architecture_contracts.py # import-linter runner (hexagonal boundaries)
+│   ├── test_architecture_contracts.py # import-linter / ABC port-subclass verification
+│   ├── test_constitution_governance.py # Constitutional governance structural checks
+│   ├── test_eval_harness_integrity.py # Evaluation harness boundary & fixture integrity
 │   └── test_manifest_contract.py    # Strict validation of data/manifest.json against real files
 │
 └── integration/                     # Tests against real dependencies (Qdrant & FastEmbed)
@@ -144,7 +152,8 @@ tests/
 
 docker/
 ├── Dockerfile.ingestion             # Multi-stage image for batch ingestion
-└── docker-compose.yml               # Local orchestration for Qdrant + Ingestion
+├── Dockerfile.keycloak              # Pre-built Keycloak Quarkus runtime (--optimized)
+└── docker-compose.yml               # Local orchestration for Qdrant + Keycloak + Ingestion + API
 ```
 
 **Structure Decision**: 
@@ -154,7 +163,7 @@ Standard single-project hexagonal architecture separating the pure business doma
 
 ## Complexity Tracking
 
-> **Constitution Compliance**: No violations. All patterns follow ratified ADRs and Constitution v2.0.0.
+> **Constitution Compliance**: No violations. All patterns follow ratified ADRs and Constitution v2.1.1.
 
 | Decision / Pattern | Why Needed | Simpler Alternative Rejected Because |
 | :--- | :--- | :--- |

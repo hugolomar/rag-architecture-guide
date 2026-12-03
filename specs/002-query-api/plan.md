@@ -98,6 +98,7 @@ specs/002-query-api/
 
 ```text
 src/
+├── config.py                        # Shared vector store, embedding, and logging settings (SharedVectorSettings)
 ├── domain/                          # Hexagonal Domain Core (Pure Python)
 │   ├── __init__.py                  # Public facade re-exporting all domain entities
 │   ├── enums.py                     # Closed catalogs: Department, Classification, LifecycleStatus, IdPGroup, BehaviorEnum
@@ -130,10 +131,10 @@ src/
 │
 ├── api/                             # Inbound Presentation Delivery Layer (Composition Root)
 │   ├── __init__.py
-│   ├── main.py                      # FastAPI application factory, lifespan, and CORS/middlewares
-│   ├── config.py                    # API Pydantic Settings (OIDC issuer, timeout, model, collection)
-│   ├── schemas.py                   # HTTP Request/Response Pydantic schemas (QueryRequest, QueryResponse)
-│   ├── dependencies.py              # Dependency injection providers for TokenValidator, Retrieval, Generation
+│   ├── main.py                      # FastAPI application factory, lifespan, HTTP ErrorResponse handler, and correlation/scrubbing middleware
+│   ├── config.py                    # APISettings (inherits SharedVectorSettings + OIDC, timeout, LLM, OTel)
+│   ├── schemas.py                   # HTTP Request/Response Pydantic schemas (QueryRequest, QueryResponse, HealthResponse)
+│   ├── dependencies.py              # Component factories and singleton DI providers for TokenValidator, Retrieval, Generation
 │   └── routes/
 │       ├── __init__.py
 │       ├── health.py                # GET /healthz liveness/readiness endpoint
@@ -145,13 +146,18 @@ src/
 
 tests/
 ├── unit/                            # Pure unit tests (isolated, fast, no I/O)
+│   ├── test_api_dependencies.py     # Singleton reuse, LOG_LEVEL/OTEL aliases, dynamic timeout error detail
 │   ├── test_domain_modularization.py # Validates domain module split and public re-exports
-│   ├── test_behavior_resolution.py  # Validates the deterministic precedence rule (FR-015)
+│   ├── test_behavior_resolution.py  # Validates the deterministic pre-synthesis precedence rule (FR-015)
+│   ├── test_fastembed_initialization.py # Defensive model initialization, cache dir, and warmup checks
 │   ├── test_query_orchestrator.py   # Orchestrator logic with in-memory port doubles
-│   ├── test_generation_adapter.py   # Prompt delimiters, injection defense, citation extraction
-│   └── test_oidc_validator.py       # JWT claim parsing and validation with fixture keys
+│   ├── test_generation_adapter.py   # Prompt delimiters, injection defense, structured synthesis, citation filtering
+│   ├── test_oidc_validator.py       # JWT claim parsing and JWKS/PEM validation with fixture keys
+│   └── test_qdrant_adapter.py        # Collection indexes, parity enforcement, and retrieval payload validation
 │
 ├── contract/                        # Interface contract tests
+│   ├── test_docker_compose_contracts.py # Compose env mapping and SharedVectorSettings default parity
+│   ├── test_keycloak_realm_contract.py  # Validates realm-enterprise.json clients, roles, and seed users
 │   └── test_openapi_drift.py        # Validates FastAPI schema matches contracts/openapi.yaml
 │
 └── integration/                     # Integration tests against real infrastructure
@@ -161,13 +167,19 @@ tests/
 
 evals/
 ├── conftest.py                      # Wires the suites to the production composition root (no per-case logic)
+├── harness.py                       # Shared deterministic evaluation scoring harness
+├── test_harness_selfcheck.py        # Harness invariant self-check suite
 └── runners/
     ├── test_retrieval_dev.py        # Local development suite (20 cases)
-    └── test_regression_val.py       # Blocking PR gate suite (6 cases)
+    ├── test_regression_val.py       # Blocking PR gate suite (6 cases)
+    └── test_release_gate.py         # Protected hold-out release gate runner
 
 docker/
 ├── Dockerfile.api                   # Multi-stage image for FastAPI Query runtime
-└── docker-compose.yml               # Service orchestration (Qdrant + Ingestion + API + Keycloak)
+├── Dockerfile.keycloak              # Pre-built Keycloak Quarkus runtime (--optimized)
+├── keycloak/
+│   └── realm-enterprise.json        # Development OIDC realm imported on startup
+└── docker-compose.yml               # Service orchestration (Qdrant + Keycloak + Ingestion + API)
 ```
 
 **Structure Decision**: Hexagonal architecture extending existing `src/domain/` and `src/adapters/` while introducing `src/api/` as the presentation delivery mechanism and `src/orchestration/` as the pure application coordinator.

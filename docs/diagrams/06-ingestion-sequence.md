@@ -42,7 +42,6 @@ sequenceDiagram
   Pipeline-->>CLI: Batch summary results
   CLI->>Obs: flush_and_shutdown() (zero telemetry loss)
   CLI-->>CLI: Exit 0
-```
 
-  Note over Job,Q: Changing dense model means new collection + reindex run.
+  Note over CLI,Q: Changing dense or sparse model requires a new collection + reindex run.
 ```

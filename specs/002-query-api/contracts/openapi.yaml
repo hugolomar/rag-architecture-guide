@@ -160,7 +160,8 @@ components:
           description: Actionable description of the error.
         error_code:
           type: string
-          description: Standard error category code.
+          description: Standard error category code (e.g., `authentication_error`, `upstream_provider_error`, `timeout_exceeded`, or `http_<status>`).
+          example: authentication_error
       additionalProperties: false
 
     HealthResponse:

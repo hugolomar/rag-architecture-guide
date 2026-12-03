@@ -196,7 +196,18 @@ class ErrorResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     detail: str = Field(..., description="Actionable error description")
-    error_code: str = Field(..., description="Domain or transport error code")
+    error_code: str = Field(
+        ...,
+        description="Standard error category code (authentication_error, upstream_provider_error, timeout_exceeded, or http_<status>)",
+    )
+
+
+class HealthResponse(BaseModel):
+    """Liveness and readiness probe payload."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: str = Field(..., description="Operational health status of the service process")
 ```
 
 ---

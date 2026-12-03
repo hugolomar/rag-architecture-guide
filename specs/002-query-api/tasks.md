@@ -37,11 +37,14 @@
   - `src/domain/ports/identity.py`: `TokenValidatorPort`
   - `src/domain/ports/retrieval.py`: `RetrievalPort`
   - `src/domain/ports/generation.py`: `GenerationPort`
+- [x] T009 [P] [Foundational] Define shared vector store, embedding model, ONNX thread, and logging settings in `src/config.py` (`SharedVectorSettings`) as the single source of truth inherited by both `IngestionConfig` and `APISettings`.
+- [x] T010 [P] [Foundational] Expand architectural boundary contracts in `.importlinter` to isolate `src.orchestration`, `src.api.routes`/`src.api.schemas`, and forbid `src.config` imports from `src.domain` and `src.orchestration`.
 
 **Verification**:
 ```bash
 uv run pytest tests/unit/test_domain_modularization.py tests/unit/test_domain_models.py -m unit
 uv run mypy --strict src/domain/
+uv run lint-imports
 ```
 
 ---
@@ -51,17 +54,18 @@ uv run mypy --strict src/domain/
 **Goal**: Authenticate callers via OIDC JWT tokens, extract verified identity groups, and retrieve candidate evidence from Qdrant with deterministic pre-inference security trimming (`allowed_groups` ∩ caller groups != ∅, `status` in `[current, deprecated]`).
 
 ### Tests for User Story 1 (Write FIRST — must fail)
-- [x] T009 [P] [US1] Write unit tests in `tests/unit/test_oidc_validator.py` verifying JWT signature, issuer, audience, expiration validation, and group claim extraction using fixture keys.
-- [x] T010 [P] [US1] Write integration tests in `tests/integration/test_qdrant_retrieval.py` verifying hybrid retrieval scoring and pre-inference security trimming against in-memory Qdrant.
+- [x] T011 [P] [US1] Write unit tests in `tests/unit/test_oidc_validator.py` verifying JWT signature, issuer, audience, expiration validation, and group claim extraction using fixture keys.
+- [x] T012 [P] [US1] Write integration tests in `tests/integration/test_qdrant_retrieval.py` verifying hybrid retrieval scoring and pre-inference security trimming against in-memory Qdrant.
+- [x] T013 [P] [US1] Write unit tests in `tests/unit/test_qdrant_adapter.py` verifying collection payload index initialization, model parity enforcement, and strict `RetrievalProviderError` rejection on missing or invalid governance metadata.
 
 ### Implementation for User Story 1
-- [x] T011 [US1] Implement `OIDCValidatorAdapter` in `src/adapters/auth/oidc_validator.py` implementing `TokenValidatorPort` via `pyjwt[crypto]`.
-- [x] T012 [US1] Implement `QdrantRetrievalAdapter` in `src/adapters/retrieval/qdrant_retrieval.py` implementing `RetrievalPort` using FastEmbed dense/sparse vectorization and Qdrant RRF hybrid search with pre-inference payload filtering.
-- [x] T013 [US1] Express lifecycle filtering in `src/adapters/retrieval/qdrant_retrieval.py` as an allow-list (`status` in `[current, deprecated]`) instead of excluding `archived`, ensuring unrecognized or absent statuses cannot pass (FR-004).
+- [x] T014 [US1] Implement `OIDCValidatorAdapter` in `src/adapters/auth/oidc_validator.py` implementing `TokenValidatorPort` via `pyjwt[crypto]`, supporting dynamic OIDC JWKS resolution (with key caching and bounded timeout) alongside static RSA public-key verification for hermetic offline suites.
+- [x] T015 [US1] Implement `QdrantRetrievalAdapter` in `src/adapters/retrieval/qdrant_retrieval.py` implementing `RetrievalPort` using FastEmbed dense/sparse vectorization, Qdrant RRF hybrid search with pre-inference payload filtering, collection model/dimension parity verification, and strict governance metadata validation (no silent defaults on corrupt payloads).
+- [x] T016 [US1] Express lifecycle filtering in `src/adapters/retrieval/qdrant_retrieval.py` as an allow-list (`status` in `[current, deprecated]`) instead of excluding `archived`, ensuring unrecognized or absent statuses cannot pass (FR-004).
 
 **Verification**:
 ```bash
-uv run pytest tests/unit/test_oidc_validator.py -m unit
+uv run pytest tests/unit/test_oidc_validator.py tests/unit/test_qdrant_adapter.py -m unit
 uv run pytest tests/integration/test_qdrant_retrieval.py -m integration
 ```
 
@@ -72,11 +76,11 @@ uv run pytest tests/integration/test_qdrant_retrieval.py -m integration
 **Goal**: Synthesize answers strictly from retrieved evidence using explicit XML boundary markers (`<evidence>`), cite sources with deterministic identifiers (`doc_id`, `chunk_id`), and handle provider failures gracefully.
 
 ### Tests for User Story 2 (Write FIRST — must fail)
-- [x] T014 [P] [US2] Write unit tests in `tests/unit/test_generation_adapter.py` asserting prompt boundary isolation, XML escaping of delimiters, citation synthesis, and exception mapping.
+- [x] T017 [P] [US2] Write unit tests in `tests/unit/test_generation_adapter.py` asserting prompt boundary isolation, XML escaping of delimiters, citation synthesis, and exception mapping.
 
 ### Implementation for User Story 2
-- [x] T015 [US2] Implement `LiteLLMGenerationAdapter` in `src/adapters/generation/litellm_adapter.py` implementing `GenerationPort` using LiteLLM completion with XML boundary framing.
-- [x] T016 [US2] Implement deterministic `MockGenerationAdapter` in `src/adapters/generation/mock_adapter.py` implementing `GenerationPort` for offline, hermetic, and fast testing.
+- [x] T018 [US2] Implement `LiteLLMGenerationAdapter` in `src/adapters/generation/litellm_adapter.py` implementing `GenerationPort` with XML `<evidence>` boundary escaping, schema-enforced structured synthesis (`ground_answer`, `abstain`, `clarify`), deterministic citation filtering against retrieved chunks, offline cost-map configuration, and startup `warmup()`.
+- [x] T019 [US2] Implement deterministic `MockGenerationAdapter` in `src/adapters/generation/mock_adapter.py` implementing `GenerationPort` for offline, hermetic, and fast testing.
 
 **Verification**:
 ```bash
@@ -90,12 +94,12 @@ uv run pytest tests/unit/test_generation_adapter.py -m unit
 **Goal**: Coordinate end-to-end question answering pipeline through `QueryOrchestrator` adhering to deterministic behavioral governance (`ground_answer`, `deny_access`, `abstain`, `clarify`) per FR-014 and FR-015.
 
 ### Tests for User Story 3 (Write FIRST — must fail)
-- [x] T017 [P] [US3] Write unit tests in `tests/unit/test_behavior_resolution.py` covering every branch and precedence boundary of the FR-015 rule, including uniform `abstain` for empty-corpus and trimmed outcomes.
-- [x] T018 [P] [US3] Write unit tests in `tests/unit/test_query_orchestrator.py` testing end-to-end orchestration across all four governed behaviors.
+- [x] T020 [P] [US3] Write unit tests in `tests/unit/test_behavior_resolution.py` covering every branch and precedence boundary of the FR-015 rule, including uniform `abstain` for empty-corpus and trimmed outcomes.
+- [x] T021 [P] [US3] Write unit tests in `tests/unit/test_query_orchestrator.py` testing end-to-end orchestration across all four governed behaviors.
 
 ### Implementation for User Story 3
-- [x] T019 [US3] Implement `resolve_behavior()` as a pure domain function in `src/domain/governance.py` encoding pre-synthesis FR-015 gating (`deny_access`, empty `abstain`, or proceed to synthesis).
-- [x] T020 [US3] Implement `QueryOrchestrator` in `src/orchestration/query_orchestrator.py` coordinating token validation, hybrid retrieval, behavioral resolution, evidence sorting, and synthesis.
+- [x] T022 [US3] Implement `resolve_behavior()` as a pure domain function in `src/domain/governance.py` encoding pre-synthesis FR-015 gating (`deny_access`, empty `abstain`, or proceed to synthesis).
+- [x] T023 [US3] Implement `QueryOrchestrator` in `src/orchestration/query_orchestrator.py` coordinating token validation, hybrid retrieval, behavioral resolution, evidence sorting, and synthesis.
 
 **Verification**:
 ```bash
@@ -109,18 +113,19 @@ uv run pytest tests/unit/test_behavior_resolution.py tests/unit/test_query_orche
 **Goal**: Expose the FastAPI presentation delivery layer (`POST /query`, `GET /healthz`), enforce exhaustive OpenAPI 3.1 contract drift verification, propagate OpenTelemetry distributed trace IDs and latency metrics, and implement ASGI lifespan singleton management and credential scrubbing.
 
 ### Tests for User Story 4 (Write FIRST — must fail)
-- [x] T021 [P] [US4] Write comprehensive contract drift test in `tests/contract/test_openapi_drift.py` comparing endpoint routes, operation IDs, status codes, component schemas, field constraints, and security requirements against `specs/002-query-api/contracts/openapi.yaml` (FR-011).
-- [x] T022 [P] [US4] Write end-to-end integration tests in `tests/integration/test_query_api_e2e.py` testing `POST /query` via FastAPI `TestClient` (asserting status codes `200`, `401`, `422`, `502`, `504`).
-- [x] T023 [P] [US4] Write telemetry integration tests in `tests/integration/test_api_telemetry.py` verifying trace ID propagation, latency calculation, and bearer token redaction in logs.
+- [x] T024 [P] [US4] Write comprehensive contract drift test in `tests/contract/test_openapi_drift.py` comparing endpoint routes, operation IDs, status codes, component schemas, field constraints, and security requirements against `specs/002-query-api/contracts/openapi.yaml` (FR-011).
+- [x] T025 [P] [US4] Write end-to-end integration tests in `tests/integration/test_query_api_e2e.py` testing `POST /query` via FastAPI `TestClient` (asserting status codes `200`, `401`, `422`, `502`, `504`).
+- [x] T026 [P] [US4] Write telemetry integration tests in `tests/integration/test_api_telemetry.py` verifying trace ID propagation, latency calculation, and bearer token redaction in logs.
+- [x] T027 [P] [US4] Write unit tests in `tests/unit/test_api_dependencies.py` verifying lifespan singleton reuse (including `token_validator`), `LOG_LEVEL`/`OTEL_*` settings aliases, and dynamic timeout error budget reporting.
 
 ### Implementation for User Story 4
-- [x] T024 [US4] Implement HTTP request/response models in `src/api/schemas.py` (`QueryRequest`, `QueryResponse`, `ErrorResponse`).
-- [x] T025 [US4] Implement runtime configuration settings in `src/api/config.py` using `pydantic-settings`.
-- [x] T026 [US4] Implement dependency injection wiring in `src/api/dependencies.py` acting as Composition Root.
-- [x] T027 [US4] Implement HTTP routes in `src/api/routes/query.py` and `src/api/routes/health.py` (`/healthz`).
-- [x] T028 [US4] Implement FastAPI application factory and ASGI lifespan in `src/api/main.py` initializing singletons (embedder, Qdrant client, generator) and binding `TelemetryManager` flush lifecycle and credential scrubbing middleware.
-- [x] T029 [US4] Enforce the 10-second budget declared in FR-012 in `src/api/routes/query.py`, raising `TimeoutError` and returning governed HTTP 504.
-- [x] T030 [US4] Consolidate on the domain `AuthenticationError` in `src/domain/exceptions.py`, declaring bearer authentication through the FastAPI security scheme and returning governed error responses.
+- [x] T028 [US4] Implement HTTP request/response models in `src/api/schemas.py` (`QueryRequest`, `QueryResponse`, `ErrorResponse`, `HealthResponse`).
+- [x] T029 [US4] Implement `APISettings` in `src/api/config.py` inheriting `SharedVectorSettings` and declaring OIDC, generation gateway, timeout budget, and OpenTelemetry (`OTEL_*`) configuration.
+- [x] T030 [US4] Implement component factories and FastAPI DI providers in `src/api/dependencies.py` acting as Composition Root and reusing `app.state` singletons across requests.
+- [x] T031 [US4] Implement HTTP routes in `src/api/routes/query.py` and `src/api/routes/health.py` (`/healthz`).
+- [x] T032 [US4] Implement FastAPI application factory and ASGI lifespan in `src/api/main.py` initializing and warming up singletons (Qdrant client, embedder, retriever, generator, token validator), verifying collection model parity, binding `TelemetryManager` flush lifecycle, registering governed `ErrorResponse` HTTP exception handling, and attaching correlation/scrubbing middleware.
+- [x] T033 [US4] Enforce the configurable endpoint timeout budget (default 10s, FR-012) in `src/api/routes/query.py`, raising `TimeoutError` and returning governed HTTP 504 reporting the active budget.
+- [x] T034 [US4] Consolidate on the domain `AuthenticationError` in `src/domain/exceptions.py`, declaring bearer authentication through the FastAPI security scheme and returning governed error responses.
 
 **Verification**:
 ```bash
@@ -134,10 +139,10 @@ uv run pytest tests/integration/test_query_api_e2e.py tests/integration/test_api
 
 **Purpose**: Exercise the production composition root from the formal evaluation suites without going through HTTP.
 
-- [x] T031 [Eval] Wire `evals/conftest.py` to the production composition root (`QueryOrchestrator` with the real retrieval adapter and deterministic generation adapter), adapting only input and output shapes without heuristic text branching.
-- [x] T032 [Eval] Build the evaluation index through the production ingestion path (`run_ingestion_pipeline` and `QdrantStorageAdapter.ensure_collection`) in `scripts/cache_corpus_points.py` rather than a parallel re-implementation.
-- [x] T033 [Eval] Author fresh PR validation suite (`evals/suites/val_set.json`, 6 cases) covering unexercised corpus areas and maintain comprehensive regression suite (`evals/suites/dev_set.json`, 20 cases) ensuring zero security leaks per Article 9.
-- [x] T034 [Eval] Execute `evals/runners/test_retrieval_dev.py` and verify zero security leaks against production retrieval.
+- [x] T035 [Eval] Wire `evals/conftest.py` to the production composition root (`QueryOrchestrator` with the real retrieval adapter and deterministic generation adapter), adapting only input and output shapes without heuristic text branching.
+- [x] T036 [Eval] Build the evaluation index through the production ingestion path (`run_ingestion_pipeline` and `QdrantStorageAdapter.ensure_collection`) in `scripts/cache_corpus_points.py` rather than a parallel re-implementation.
+- [x] T037 [Eval] Author fresh PR validation suite (`evals/suites/val_set.json`, 6 cases) covering unexercised corpus areas and maintain comprehensive regression suite (`evals/suites/dev_set.json`, 20 cases) ensuring zero security leaks per Article 9.
+- [x] T038 [Eval] Execute `evals/runners/test_retrieval_dev.py` and verify zero security leaks against production retrieval.
 
 **Verification**:
 ```bash
@@ -152,9 +157,11 @@ uv run pytest evals/runners/test_regression_val.py -m validation
 
 **Purpose**: Package the Query API into a secure, multi-stage production container and verify full repository quality gates.
 
-- [x] T035 [P] [Polish] Implement multi-stage `docker/Dockerfile.api` following `.agents/rules/container-packaging-standards.md` with non-root security and pre-cached FastEmbed weights.
-- [x] T036 [Polish] Update `docker/docker-compose.yml` to orchestrate Qdrant, Ingestion, Keycloak, and Query API services, verifying that every declared environment variable maps to a settings field actually read by the service.
-- [x] T037 [Polish] Execute complete repository quality gate script `bash scripts/check.sh` (linting, formatting, strict typing, architectural contracts, unit/contract tests).
+- [x] T039 [P] [Polish] Implement multi-stage `docker/Dockerfile.api` following `.agents/rules/container-packaging-standards.md` with non-root security and pre-cached FastEmbed weights.
+- [x] T040 [P] [Polish] Provision the local Keycloak identity provider stack via pre-built optimized image (`docker/Dockerfile.keycloak`), declarative realm import (`docker/keycloak/realm-enterprise.json`), environment-driven password seeding (`scripts/seed_keycloak_users.py`), and contract verification in `tests/contract/test_keycloak_realm_contract.py`.
+- [x] T041 [P] [Polish] Provide environment template `.env.example`, single-command stack startup script `scripts/up.sh`, and contract tests in `tests/contract/test_docker_compose_contracts.py` enforcing Compose-to-Settings mapping and `SharedVectorSettings` default parity.
+- [x] T042 [Polish] Update `docker/docker-compose.yml` (and align `docker/Dockerfile.ingestion`) to orchestrate Qdrant, Keycloak, one-shot Ingestion, and Query API with bounded memory/thread limits, ordered readiness dependencies, and unified environment contracts.
+- [x] T043 [Polish] Execute complete repository quality gate script `bash scripts/check.sh` (linting, formatting, strict typing, architectural contracts, unit/contract tests).
 
 **Verification**:
 ```bash

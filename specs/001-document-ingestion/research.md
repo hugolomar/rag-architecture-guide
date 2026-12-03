@@ -47,7 +47,7 @@ Vector computation is executed in Python inside `src/adapters/embeddings/fastemb
 ## 3. Qdrant Storage & Hybrid Collection Architecture
 
 ### Decision
-Configure a single Qdrant collection (named `governed_docs` or configurable via environment variable `QDRANT_COLLECTION_NAME`) with **Named Vectors**:
+Configure a single Qdrant collection (named `governed_documents` or configurable via environment variable `QDRANT_COLLECTION`) with **Named Vectors**:
 - Vector `"dense"`: size resolved from the configured embedder dimension, distance `Cosine`.
 - Sparse Vector `"sparse"`: index type `sparse`, with modifier `idf`.
 - Payload Schema, matching `contracts/qdrant-collection.json` and the `GovernedChunk` governance boundary:
@@ -79,7 +79,7 @@ Points are upserted via `qdrant_client.QdrantClient.upsert(collection_name=..., 
 ### Decision
 Instrument the ingestion process using the official `opentelemetry-sdk`:
 1. **Logging**: Structured JSON formatter outputting to `stdout` containing `timestamp`, `level`, `message`, `run_id`, `stage`, and `doc_id`.
-2. **Tracing**: `TracerProvider` configured with `BatchSpanProcessor` pointing to `OTLPSpanExporter` (or console exporter in local mode). Stage spans:
+2. **Tracing**: `TracerProvider` and `MeterProvider` initialized via the OpenTelemetry SDK with explicit stage spans and lifecycle flush (remote `OTLPSpanExporter` delivery to an OTLP collector is deferred to the observability stack feature). Stage spans:
    - `ingestion.run` (root span with attribute `run_id`)
    - `ingestion.manifest.validate`
    - `ingestion.document.parse`
@@ -110,7 +110,7 @@ Instrument the ingestion process using the official `opentelemetry-sdk`:
 ### Decision
 Construct a multi-stage Dockerfile (`docker/Dockerfile.ingestion`):
 - **Stage 1 (Builder)**: Base `python:3.14-slim`. Installs `uv`, copies `pyproject.toml` and `uv.lock`, and runs `uv sync --frozen --no-dev`.
-- **Stage 2 (Runtime)**: Base `python:3.14-slim`. Copies the compiled virtual environment from the builder to `/app/.venv`. Pre-downloads or bundles the FastEmbed ONNX model cache into `/root/.cache/fastembed`. Sets `PATH="/app/.venv/bin:$PATH"` and executes `python -m src.ingestion.cli`.
+- **Stage 2 (Runtime)**: Base `python:3.14-slim` running as non-root `appuser` (UID `10001`). Copies the compiled virtual environment from the builder to `/app/.venv`. Pre-downloads the FastEmbed ONNX model cache into `/home/appuser/.cache/fastembed`. Sets `PATH="/app/.venv/bin:$PATH"` and executes `python -m src.ingestion.cli`.
 - **Exclusion**: Build tools, compilers, and `uv` are excluded from the runtime stage to minimize image footprint and attack surface.
 
 ### Rationale

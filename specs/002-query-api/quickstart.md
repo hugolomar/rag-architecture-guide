@@ -36,6 +36,12 @@ uv run pytest evals/runners/test_retrieval_dev.py -m dev
 
 # 4. Run PR validation gate suite (6 blocking cases)
 uv run pytest evals/runners/test_regression_val.py -m validation
+
+# 5. Run harness self-check (evaluates scoring harness invariants)
+uv run pytest evals/test_harness_selfcheck.py
+
+# 6. Optional release gate runner (requires RAG_PROTECTED_SUITE_PATH or hold-out suite; skips locally)
+uv run pytest evals/runners/test_release_gate.py
 ```
 
 ---
@@ -65,7 +71,9 @@ curl -s http://localhost:8000/healthz
 Request a JWT access token from Keycloak for any persona in `tests/fixtures/identity/users.json` (for example `jordan.lee`, member of `all-employees` and `engineering-core`):
 
 ```bash
+set -a
 source .env
+set +a
 
 TOKEN=$(curl -s -X POST "http://localhost:8080/realms/enterprise/protocol/openid-connect/token" \
   -H "Content-Type: application/x-www-form-urlencoded" \
@@ -74,6 +82,8 @@ TOKEN=$(curl -s -X POST "http://localhost:8080/realms/enterprise/protocol/openid
   -d "username=jordan.lee" \
   -d "password=${KEYCLOAK_DEV_USER_PASSWORD}" | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])")
 ```
+
+*(Optional `.env` overrides shared across ingestion and API: `QDRANT_COLLECTION`, `DENSE_MODEL_NAME`, `SPARSE_MODEL_NAME`, `EMBEDDING_THREADS`, and `LOG_LEVEL`.)*
 
 ---
 
@@ -143,7 +153,8 @@ curl -i -X POST http://localhost:8000/query \
 **Expected Response (401 Unauthorized):**
 ```json
 {
-  "detail": "Missing or invalid authorization token"
+  "detail": "Missing or invalid authorization token",
+  "error_code": "authentication_error"
 }
 ```
 
