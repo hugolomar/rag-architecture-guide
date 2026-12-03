@@ -94,9 +94,14 @@ async def execute_query(
                     top_k=payload.top_k,
                 )
         except TimeoutError as exc:
+            budget = (
+                int(settings.timeout_budget_seconds)
+                if settings.timeout_budget_seconds.is_integer()
+                else settings.timeout_budget_seconds
+            )
             raise HTTPException(
                 status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-                detail="Execution timeout budget exceeded (10 seconds)",
+                detail=f"Execution timeout budget exceeded ({budget} seconds)",
             ) from exc
         except AuthenticationError as exc:
             raise HTTPException(

@@ -7,18 +7,28 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from qdrant_client import QdrantClient
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from src.adapters.auth.oidc_validator import OIDCValidatorAdapter
-from src.adapters.embeddings.fastembed_adapter import FastEmbedAdapter
 from src.adapters.generation.litellm_adapter import LiteLLMGenerationAdapter
-from src.adapters.generation.mock_adapter import MockGenerationAdapter
-from src.adapters.retrieval.qdrant_retrieval import QdrantRetrievalAdapter
 from src.adapters.telemetry.otel_emitter import TelemetryManager
 from src.api.config import APISettings
+from src.api.dependencies import (
+    build_embedder,
+    build_generator,
+    build_qdrant_client,
+    build_retriever,
+    build_telemetry_manager,
+    build_token_validator,
+)
 from src.api.routes import health, query
-from src.domain.ports.generation import GenerationPort
+from src.api.schemas import ErrorResponse
 from src.orchestration.query_orchestrator import QueryOrchestrator
+
+_HTTP_ERROR_CODES: dict[int, str] = {
+    status.HTTP_401_UNAUTHORIZED: "authentication_error",
+    status.HTTP_502_BAD_GATEWAY: "upstream_provider_error",
+    status.HTTP_504_GATEWAY_TIMEOUT: "timeout_exceeded",
+}
 
 
 @asynccontextmanager
@@ -27,52 +37,31 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     settings = APISettings()
     telemetry_manager: TelemetryManager | None = getattr(app.state, "telemetry_manager", None)
     if telemetry_manager is None or telemetry_manager.is_shutdown:
-        telemetry_manager = TelemetryManager(service_name=settings.service_name)
+        telemetry_manager = build_telemetry_manager(settings)
         app.state.telemetry_manager = telemetry_manager
 
     # Initialize singletons on startup to prevent per-request reloading
-    if settings.qdrant_in_memory:
-        qdrant_client = QdrantClient(":memory:")
-    else:
-        qdrant_client = QdrantClient(host=settings.qdrant_host, port=settings.qdrant_port)
+    qdrant_client = build_qdrant_client(settings)
     app.state.qdrant_client = qdrant_client
 
-    embedder = FastEmbedAdapter(
-        dense_model_name=settings.dense_model_name,
-        sparse_model_name=settings.sparse_model_name,
-    )
+    embedder = build_embedder(settings)
     if not settings.qdrant_in_memory:
         embedder.warmup()
     app.state.embedder = embedder
 
-    retriever = QdrantRetrievalAdapter(
-        client=qdrant_client,
-        embedder=embedder,
-        collection_name=settings.qdrant_collection,
-    )
+    retriever = build_retriever(settings, client=qdrant_client, embedder=embedder)
     if not settings.qdrant_in_memory and qdrant_client.collection_exists(
         settings.qdrant_collection
     ):
         retriever.verify_collection_compatibility()
     app.state.retriever = retriever
 
-    generator: GenerationPort
-    if settings.use_mock_generation:
-        generator = MockGenerationAdapter()
-    else:
-        generator = LiteLLMGenerationAdapter(
-            model_name=settings.llm_model_name,
-            timeout=settings.timeout_budget_seconds,
-            api_key=settings.gemini_api_key.get_secret_value() or None,
-        )
+    generator = build_generator(settings)
+    if not settings.qdrant_in_memory and isinstance(generator, LiteLLMGenerationAdapter):
+        generator.warmup()
     app.state.generator = generator
 
-    token_validator = OIDCValidatorAdapter(
-        public_key=settings.oidc_public_key,
-        jwks_url=settings.oidc_jwks_url,
-        expected_issuer=settings.oidc_expected_issuer,
-        expected_audience=settings.oidc_expected_audience,
-    )
+    token_validator = build_token_validator(settings)
     app.state.token_validator = token_validator
 
     app.state.orchestrator = QueryOrchestrator(
@@ -96,7 +85,7 @@ def create_app() -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
-    app.state.telemetry_manager = TelemetryManager(service_name=APISettings().service_name)
+    app.state.telemetry_manager = build_telemetry_manager(APISettings())
 
     @app.middleware("http")
     async def correlation_and_scrubbing_middleware(
@@ -114,6 +103,18 @@ def create_app() -> FastAPI:
     # Attach routers
     app.include_router(health.router)
     app.include_router(query.router)
+
+    # Enforce OpenAPI ErrorResponse contract on all HTTP exceptions
+    @app.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        """Serialize HTTP exceptions using the governed ErrorResponse contract."""
+        error_code = _HTTP_ERROR_CODES.get(exc.status_code, f"http_{exc.status_code}")
+        payload = ErrorResponse(detail=str(exc.detail), error_code=error_code)
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=payload.model_dump(),
+            headers=exc.headers,
+        )
 
     # Custom exception handler for 422 validation errors matching OpenAPI schema
     @app.exception_handler(RequestValidationError)

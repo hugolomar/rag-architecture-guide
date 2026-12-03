@@ -70,7 +70,8 @@ def _build_eval_config() -> IngestionConfig:
     """Construct the canonical evaluation ingestion configuration."""
     return IngestionConfig(
         dense_model_name="BAAI/bge-small-en-v1.5",
-        qdrant_collection_name="eval_corpus_cache",
+        sparse_model_name=SPARSE_MODEL_NAME,
+        qdrant_collection="eval_corpus_cache",
     )
 
 
@@ -110,8 +111,10 @@ def build_or_load_corpus_points(
 
     embedder = FastEmbedAdapter(
         dense_model_name=active_config.dense_model_name,
-        sparse_model_name=SPARSE_MODEL_NAME,
+        sparse_model_name=active_config.sparse_model_name,
         batch_size=active_config.embedding_batch_size,
+        cache_dir=active_config.fastembed_cache_path,
+        threads=active_config.embedding_threads,
     )
     in_memory_client = QdrantClient(":memory:")
     storage = QdrantStorageAdapter(
@@ -139,7 +142,7 @@ def build_or_load_corpus_points(
         telemetry.flush_and_shutdown()
 
     scroll_res = in_memory_client.scroll(
-        collection_name=active_config.qdrant_collection_name,
+        collection_name=active_config.qdrant_collection,
         limit=1000,
         with_payload=True,
         with_vectors=True,

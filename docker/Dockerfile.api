@@ -41,10 +41,15 @@ ENV QDRANT_HOST=qdrant \
     QDRANT_PORT=6333 \
     QDRANT_COLLECTION=governed_documents \
     DENSE_MODEL_NAME=BAAI/bge-small-en-v1.5 \
+    SPARSE_MODEL_NAME=Qdrant/bm25 \
+    EMBEDDING_THREADS=2 \
+    OMP_NUM_THREADS=2 \
+    OPENBLAS_NUM_THREADS=2 \
+    MKL_NUM_THREADS=2 \
     LLM_MODEL_NAME=gemini/gemini-3.8-flash \
     LITELLM_LOCAL_MODEL_COST_MAP=true \
-    OTLP_ENDPOINT=http://otel-collector:4317 \
-    SERVICE_NAME=rag-query-api \
+    OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317 \
+    OTEL_SERVICE_NAME=rag-query-api \
     LOG_LEVEL=INFO \
     PYTHONUNBUFFERED=1
 

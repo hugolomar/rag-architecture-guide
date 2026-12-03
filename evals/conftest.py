@@ -19,6 +19,7 @@ from src.adapters.embeddings.fastembed_adapter import FastEmbedAdapter
 from src.adapters.generation.mock_adapter import MockGenerationAdapter
 from src.adapters.retrieval.qdrant_retrieval import QdrantRetrievalAdapter
 from src.adapters.storage.qdrant_adapter import QdrantStorageAdapter
+from src.config import SharedVectorSettings
 from src.domain.enums import IdPGroup
 from src.domain.ports.identity import TokenValidatorPort
 from src.domain.queries import CallerContext, RetrievedChunk
@@ -103,7 +104,13 @@ def eval_embedder() -> FastEmbedAdapter:
     Returns:
         Configured FastEmbedAdapter instance using local model cache.
     """
-    return FastEmbedAdapter(dense_model_name="BAAI/bge-small-en-v1.5")
+    settings = SharedVectorSettings()
+    return FastEmbedAdapter(
+        dense_model_name="BAAI/bge-small-en-v1.5",
+        sparse_model_name=settings.sparse_model_name,
+        cache_dir=settings.fastembed_cache_path,
+        threads=settings.embedding_threads,
+    )
 
 
 @pytest.fixture(scope="session")

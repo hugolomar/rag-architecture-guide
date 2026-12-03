@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from src.api.dependencies import get_orchestrator
 from src.api.main import app
+from src.api.schemas import ErrorResponse
 from src.domain.enums import BehaviorEnum, IdPGroup
 from src.domain.exceptions import GenerationProviderError, RetrievalProviderError
 from src.domain.ports.generation import GenerationPort
@@ -138,7 +139,9 @@ def test_query_unauthorized_missing_token(test_client: TestClient) -> None:
     )
 
     assert response.status_code == status.HTTP_401_UNAUTHORIZED
-    assert "Missing or invalid authorization token" in response.json()["detail"]
+    err = ErrorResponse.model_validate(response.json())
+    assert "Missing or invalid authorization token" in err.detail
+    assert err.error_code == "authentication_error"
 
 
 def test_query_unauthorized_invalid_token(test_client: TestClient) -> None:
@@ -150,6 +153,9 @@ def test_query_unauthorized_invalid_token(test_client: TestClient) -> None:
     )
 
     assert response.status_code == status.HTTP_401_UNAUTHORIZED
+    err = ErrorResponse.model_validate(response.json())
+    assert "Missing or invalid authorization token" in err.detail
+    assert err.error_code == "authentication_error"
 
 
 def test_query_validation_error_too_short(test_client: TestClient) -> None:
@@ -210,7 +216,9 @@ def test_query_upstream_provider_failure_returns_502(test_client: TestClient) ->
             json={"query": "How is deployment configured?", "top_k": 3},
         )
         assert response.status_code == status.HTTP_502_BAD_GATEWAY
-        assert "Upstream provider failure" in response.json()["detail"]
+        err = ErrorResponse.model_validate(response.json())
+        assert "Upstream provider failure" in err.detail
+        assert err.error_code == "upstream_provider_error"
     finally:
         del app.dependency_overrides[get_orchestrator]
 
@@ -228,7 +236,9 @@ def test_query_upstream_provider_failure_returns_502(test_client: TestClient) ->
             json={"query": "How is deployment configured?", "top_k": 3},
         )
         assert response.status_code == status.HTTP_502_BAD_GATEWAY
-        assert "Upstream provider failure" in response.json()["detail"]
+        err = ErrorResponse.model_validate(response.json())
+        assert "Upstream provider failure" in err.detail
+        assert err.error_code == "upstream_provider_error"
     finally:
         del app.dependency_overrides[get_orchestrator]
 
@@ -255,6 +265,8 @@ def test_query_timeout_budget_exceeded_returns_504(test_client: TestClient) -> N
             json={"query": "How is deployment configured?", "top_k": 3},
         )
         assert response.status_code == status.HTTP_504_GATEWAY_TIMEOUT
-        assert "timeout budget exceeded" in response.json()["detail"]
+        err = ErrorResponse.model_validate(response.json())
+        assert "timeout budget exceeded" in err.detail
+        assert err.error_code == "timeout_exceeded"
     finally:
         del app.dependency_overrides[get_orchestrator]

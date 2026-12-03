@@ -45,13 +45,11 @@ def test_compose_api_env_vars_map_to_api_settings() -> None:
 
     # Valid settings fields in APISettings (case-insensitive in pydantic-settings)
     valid_settings_fields = {field.lower() for field in APISettings.model_fields.keys()}
-    # Standard runtime/logging variables permitted
-    allowed_standard_keys = {"log_level"}
 
     unmapped_keys = []
     for k in env_keys:
         k_lower = k.lower()
-        if k_lower not in valid_settings_fields and k_lower not in allowed_standard_keys:
+        if k_lower not in valid_settings_fields:
             unmapped_keys.append(k)
 
     assert not unmapped_keys, (
@@ -76,12 +74,11 @@ def test_compose_ingestion_env_vars_map_to_ingestion_config() -> None:
             env_keys.extend(item.keys())
 
     valid_config_fields = {field.lower() for field in IngestionConfig.model_fields.keys()}
-    allowed_standard_keys = {"log_level"}
 
     unmapped_keys = []
     for k in env_keys:
         k_lower = k.lower()
-        if k_lower not in valid_config_fields and k_lower not in allowed_standard_keys:
+        if k_lower not in valid_config_fields:
             unmapped_keys.append(k)
 
     assert not unmapped_keys, (
@@ -92,7 +89,7 @@ def test_compose_ingestion_env_vars_map_to_ingestion_config() -> None:
 
 
 def test_compose_ingestion_and_api_share_collection_and_model() -> None:
-    """Assert ingestion and api services target the exact same Qdrant collection and model."""
+    """Assert ingestion and api services target the exact same Qdrant collection and models."""
     compose_data = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
     services = compose_data.get("services", {})
 
@@ -110,8 +107,40 @@ def test_compose_ingestion_and_api_share_collection_and_model() -> None:
 
     ing_env = _env_dict("ingestion")
     api_env = _env_dict("api")
-    assert ing_env.get("QDRANT_COLLECTION_NAME") == api_env.get("QDRANT_COLLECTION")
+    assert ing_env.get("QDRANT_COLLECTION") == api_env.get("QDRANT_COLLECTION")
     assert ing_env.get("DENSE_MODEL_NAME") == api_env.get("DENSE_MODEL_NAME")
+    assert ing_env.get("SPARSE_MODEL_NAME") == api_env.get("SPARSE_MODEL_NAME")
+
+
+def test_ingestion_and_api_settings_share_identical_vector_defaults(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Assert IngestionConfig and APISettings resolve identical defaults for shared vector contract."""
+    for var in (
+        "QDRANT_HOST",
+        "QDRANT_PORT",
+        "QDRANT_COLLECTION",
+        "DENSE_MODEL_NAME",
+        "SPARSE_MODEL_NAME",
+        "FASTEMBED_CACHE_PATH",
+        "LOG_LEVEL",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    ing = IngestionConfig(_env_file=None)
+    api = APISettings(_env_file=None)
+
+    assert ing.qdrant_host == api.qdrant_host
+    assert ing.qdrant_port == api.qdrant_port
+    assert ing.qdrant_collection == api.qdrant_collection == "governed_documents"
+    assert ing.dense_model_name == api.dense_model_name == "BAAI/bge-small-en-v1.5"
+    assert ing.sparse_model_name == api.sparse_model_name == "Qdrant/bm25"
+    assert ing.fastembed_cache_path == api.fastembed_cache_path
+    assert ing.log_level == api.log_level == "INFO"
+
+    monkeypatch.setenv("QDRANT_COLLECTION", "shared_custom_collection")
+    assert IngestionConfig(_env_file=None).qdrant_collection == "shared_custom_collection"
+    assert APISettings(_env_file=None).qdrant_collection == "shared_custom_collection"
 
 
 def test_compose_api_declares_required_oidc_and_llm_runtime_env() -> None:

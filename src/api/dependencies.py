@@ -1,4 +1,4 @@
-"""Dependency injection providers for FastAPI composition root."""
+"""Dependency injection providers and component factories for FastAPI composition root."""
 
 from functools import lru_cache
 from typing import Annotated
@@ -19,6 +19,66 @@ from src.domain.ports.retrieval import RetrievalPort
 from src.orchestration.query_orchestrator import QueryOrchestrator
 
 
+def build_qdrant_client(settings: APISettings) -> QdrantClient:
+    """Construct a QdrantClient from runtime settings."""
+    if settings.qdrant_in_memory:
+        return QdrantClient(":memory:")
+    return QdrantClient(host=settings.qdrant_host, port=settings.qdrant_port)
+
+
+def build_embedder(settings: APISettings) -> FastEmbedAdapter:
+    """Construct the FastEmbed vectorization adapter from runtime settings."""
+    return FastEmbedAdapter(
+        dense_model_name=settings.dense_model_name,
+        sparse_model_name=settings.sparse_model_name,
+        cache_dir=settings.fastembed_cache_path,
+        threads=settings.embedding_threads,
+    )
+
+
+def build_retriever(
+    settings: APISettings,
+    client: QdrantClient,
+    embedder: FastEmbedAdapter,
+) -> QdrantRetrievalAdapter:
+    """Construct the Qdrant hybrid retrieval adapter from runtime settings."""
+    return QdrantRetrievalAdapter(
+        client=client,
+        embedder=embedder,
+        collection_name=settings.qdrant_collection,
+    )
+
+
+def build_generator(settings: APISettings) -> GenerationPort:
+    """Construct the configured generation adapter (Mock or LiteLLM)."""
+    if settings.use_mock_generation:
+        return MockGenerationAdapter()
+    return LiteLLMGenerationAdapter(
+        model_name=settings.llm_model_name,
+        timeout=settings.timeout_budget_seconds,
+        api_key=settings.gemini_api_key.get_secret_value() or None,
+        local_model_cost_map=settings.litellm_local_model_cost_map,
+    )
+
+
+def build_token_validator(settings: APISettings) -> TokenValidatorPort:
+    """Construct the OIDC JWT token validator adapter from runtime settings."""
+    return OIDCValidatorAdapter(
+        public_key=settings.oidc_public_key,
+        jwks_url=settings.oidc_jwks_url,
+        expected_issuer=settings.oidc_expected_issuer,
+        expected_audience=settings.oidc_expected_audience,
+    )
+
+
+def build_telemetry_manager(settings: APISettings) -> TelemetryManager:
+    """Construct the OpenTelemetry manager from runtime settings."""
+    return TelemetryManager(
+        service_name=settings.otel_service_name,
+        log_level=settings.log_level,
+    )
+
+
 @lru_cache
 def get_settings() -> APISettings:
     """Provide cached application settings."""
@@ -26,15 +86,14 @@ def get_settings() -> APISettings:
 
 
 def get_token_validator(
+    request: Request,
     settings: Annotated[APISettings, Depends(get_settings)],
 ) -> TokenValidatorPort:
-    """Wire and provide the OIDC token validator adapter."""
-    return OIDCValidatorAdapter(
-        public_key=settings.oidc_public_key,
-        jwks_url=settings.oidc_jwks_url,
-        expected_issuer=settings.oidc_expected_issuer,
-        expected_audience=settings.oidc_expected_audience,
-    )
+    """Wire or retrieve singleton OIDC token validator adapter."""
+    validator: TokenValidatorPort | None = getattr(request.app.state, "token_validator", None)
+    if validator is not None:
+        return validator
+    return build_token_validator(settings)
 
 
 def get_qdrant_client(
@@ -45,9 +104,7 @@ def get_qdrant_client(
     client: QdrantClient | None = getattr(request.app.state, "qdrant_client", None)
     if client is not None:
         return client
-    if settings.qdrant_in_memory:
-        return QdrantClient(":memory:")
-    return QdrantClient(host=settings.qdrant_host, port=settings.qdrant_port)
+    return build_qdrant_client(settings)
 
 
 def get_retriever(
@@ -59,17 +116,10 @@ def get_retriever(
     retriever: RetrievalPort | None = getattr(request.app.state, "retriever", None)
     if retriever is not None:
         return retriever
-    embedder = getattr(request.app.state, "embedder", None)
+    embedder: FastEmbedAdapter | None = getattr(request.app.state, "embedder", None)
     if embedder is None:
-        embedder = FastEmbedAdapter(
-            dense_model_name=settings.dense_model_name,
-            sparse_model_name=settings.sparse_model_name,
-        )
-    return QdrantRetrievalAdapter(
-        client=client,
-        embedder=embedder,
-        collection_name=settings.qdrant_collection,
-    )
+        embedder = build_embedder(settings)
+    return build_retriever(settings, client=client, embedder=embedder)
 
 
 def get_generator(
@@ -80,13 +130,7 @@ def get_generator(
     generator: GenerationPort | None = getattr(request.app.state, "generator", None)
     if generator is not None:
         return generator
-    if settings.use_mock_generation:
-        return MockGenerationAdapter()
-    return LiteLLMGenerationAdapter(
-        model_name=settings.llm_model_name,
-        timeout=settings.timeout_budget_seconds,
-        api_key=settings.gemini_api_key.get_secret_value() or None,
-    )
+    return build_generator(settings)
 
 
 def get_telemetry_manager(
@@ -96,7 +140,7 @@ def get_telemetry_manager(
     """Retrieve application-scoped TelemetryManager singleton."""
     manager: TelemetryManager | None = getattr(request.app.state, "telemetry_manager", None)
     if manager is None or manager.is_shutdown:
-        manager = TelemetryManager(service_name=settings.service_name)
+        manager = build_telemetry_manager(settings)
         request.app.state.telemetry_manager = manager
     return manager
 
