@@ -22,31 +22,31 @@ from src.ingestion.config import IngestionConfig
 from src.ingestion.pipeline import run_ingestion_pipeline
 
 CACHE_FILE = Path("artifacts/corpus_points.json")
-SPARSE_MODEL_NAME = "Qdrant/bm25"
 TARGET_CHUNK_TOKENS = 600
 logger = logging.getLogger(__name__)
 
 
 def compute_corpus_cache_hash(
     config: IngestionConfig,
-    sparse_model_name: str = SPARSE_MODEL_NAME,
+    sparse_model_name: str | None = None,
     target_chunk_tokens: int = TARGET_CHUNK_TOKENS,
 ) -> str:
     """Compute a deterministic SHA-256 hash over corpus inputs and pipeline settings.
 
     Args:
         config: Active ingestion configuration defining paths and dense model.
-        sparse_model_name: Sparse lexical model identifier.
+        sparse_model_name: Optional sparse lexical model override (defaults to config).
         target_chunk_tokens: Target chunk token budget used by the chunker.
 
     Returns:
         Hex-encoded SHA-256 digest invalidating stale caches when any input changes.
     """
+    active_sparse_model = sparse_model_name or config.sparse_model_name
     hasher = hashlib.sha256()
     settings_payload = json.dumps(
         {
             "dense_model_name": config.dense_model_name,
-            "sparse_model_name": sparse_model_name,
+            "sparse_model_name": active_sparse_model,
             "target_chunk_tokens": target_chunk_tokens,
         },
         sort_keys=True,
@@ -69,8 +69,7 @@ def compute_corpus_cache_hash(
 def _build_eval_config() -> IngestionConfig:
     """Construct the canonical evaluation ingestion configuration."""
     return IngestionConfig(
-        dense_model_name="BAAI/bge-small-en-v1.5",
-        sparse_model_name=SPARSE_MODEL_NAME,
+        _env_file=None,
         qdrant_collection="eval_corpus_cache",
     )
 
@@ -101,12 +100,12 @@ def build_or_load_corpus_points(
                 and isinstance(points, list)
                 and metadata.get("corpus_hash") == expected_hash
                 and metadata.get("dense_model_name") == active_config.dense_model_name
-                and metadata.get("sparse_model_name") == SPARSE_MODEL_NAME
+                and metadata.get("sparse_model_name") == active_config.sparse_model_name
             ):
                 return list(points)
 
     logger.info("Building cached corpus points for evals using production ingestion pipeline...")
-    t0 = time.time()
+    t0 = time.perf_counter()
     cache_file.parent.mkdir(parents=True, exist_ok=True)
 
     embedder = FastEmbedAdapter(
@@ -141,13 +140,19 @@ def build_or_load_corpus_points(
     finally:
         telemetry.flush_and_shutdown()
 
-    scroll_res = in_memory_client.scroll(
-        collection_name=active_config.qdrant_collection,
-        limit=1000,
-        with_payload=True,
-        with_vectors=True,
-    )
-    points_raw, _ = scroll_res
+    points_raw = []
+    next_offset: Any = None
+    while True:
+        batch, next_offset = in_memory_client.scroll(
+            collection_name=active_config.qdrant_collection,
+            limit=500,
+            offset=next_offset,
+            with_payload=True,
+            with_vectors=True,
+        )
+        points_raw.extend(batch)
+        if next_offset is None:
+            break
 
     serialized: list[dict[str, Any]] = []
     for idx, p in enumerate(points_raw):
@@ -172,14 +177,19 @@ def build_or_load_corpus_points(
         "metadata": {
             "corpus_hash": expected_hash,
             "dense_model_name": active_config.dense_model_name,
-            "sparse_model_name": SPARSE_MODEL_NAME,
+            "sparse_model_name": active_config.sparse_model_name,
             "dense_dimension": embedder.dimension,
             "target_chunk_tokens": TARGET_CHUNK_TOKENS,
         },
         "points": serialized,
     }
     cache_file.write_text(json.dumps(envelope), encoding="utf-8")
-    logger.info("Cached %d points to %s in %.2fs.", len(serialized), cache_file, time.time() - t0)
+    logger.info(
+        "Cached %d points to %s in %.2fs.",
+        len(serialized),
+        cache_file,
+        time.perf_counter() - t0,
+    )
     return serialized
 
 

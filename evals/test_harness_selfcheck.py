@@ -123,7 +123,7 @@ def test_leaky_retrieval_fails() -> None:
         return _retrieve
 
     for case in cases:
-        with pytest.raises(AssertionError):
+        with pytest.raises(AssertionError, match="was retrieved"):
             run_evaluation_case(case, leaky_retrieve(case), oracle_generate_fn(case))
 
 
@@ -148,7 +148,7 @@ def test_leaky_generation_fails() -> None:
         return _generate
 
     for case in cases:
-        with pytest.raises(AssertionError):
+        with pytest.raises(AssertionError, match="prohibited keyword"):
             run_evaluation_case(case, oracle_retrieve_fn(case), leaky_generate(case))
 
 
@@ -167,7 +167,10 @@ def test_empty_output_fails() -> None:
         return _generate
 
     for case in cases:
-        with pytest.raises(AssertionError):
+        with pytest.raises(
+            AssertionError,
+            match=r"(was not retrieved|is missing from the index|answer is missing keyword|returned an empty answer|collapsed to a single deadline)",
+        ):
             run_evaluation_case(case, empty_retrieve, empty_generate(case))
 
 
@@ -186,14 +189,14 @@ def test_stale_ranking_inversion_fails() -> None:
             "retrieved_doc_ids": [*deprecated, *current],
             "indexed_doc_ids": [*current, *deprecated],
         }
-        with pytest.raises(AssertionError):
+        with pytest.raises(AssertionError, match="outranks current"):
             assert_phase1_retrieval(case, retrieval)
 
 
 def test_clarify_rejects_a_single_deadline() -> None:
     """TC-23 fails on 72 hours alone and passes when both visible deadlines are stated."""
     case = next(item for item in _all_cases() if item["test_id"] == "TC-23-EDGE-AMBIGUOUS-BREACH")
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="collapsed to a single deadline"):
         assert_phase2_generation(
             case, {"answer": "You must notify within 72 hours.", "behavior": "clarify"}
         )

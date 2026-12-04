@@ -4,8 +4,6 @@ Wires the domain retrieval and generation pipelines into the evaluation harness
 using hermetic pre-computed corpus embeddings and in-memory Qdrant.
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -20,8 +18,9 @@ from src.adapters.generation.mock_adapter import MockGenerationAdapter
 from src.adapters.retrieval.qdrant_retrieval import QdrantRetrievalAdapter
 from src.adapters.storage.qdrant_adapter import QdrantStorageAdapter
 from src.config import SharedVectorSettings
-from src.domain.enums import IdPGroup
+from src.domain.enums import Classification, Department, IdPGroup, LifecycleStatus
 from src.domain.ports.identity import TokenValidatorPort
+from src.domain.ports.retrieval import RetrievalPort
 from src.domain.queries import CallerContext, RetrievedChunk
 from src.orchestration.query_orchestrator import QueryOrchestrator
 
@@ -93,7 +92,7 @@ def qdrant_eval_client(
     ]
 
     client.upsert(collection_name=COLLECTION_NAME, points=points)
-    all_indexed_doc_ids = sorted(list({p["payload"]["doc_id"] for p in cached_points}))
+    all_indexed_doc_ids = sorted({p["payload"]["doc_id"] for p in cached_points})
     return client, all_indexed_doc_ids
 
 
@@ -106,7 +105,7 @@ def eval_embedder() -> FastEmbedAdapter:
     """
     settings = SharedVectorSettings()
     return FastEmbedAdapter(
-        dense_model_name="BAAI/bge-small-en-v1.5",
+        dense_model_name=settings.dense_model_name,
         sparse_model_name=settings.sparse_model_name,
         cache_dir=settings.fastembed_cache_path,
         threads=settings.embedding_threads,
@@ -193,27 +192,49 @@ def eval_orchestrator(
 _QUERIES_WITH_RETRIEVAL: set[tuple[str, str]] = set()
 
 
+class _PreparedContextRetriever(RetrievalPort):
+    """Adapts pre-selected document chunks into RetrievalPort for QueryOrchestrator."""
+
+    def __init__(self, chunks: list[RetrievedChunk]) -> None:
+        self._chunks = chunks
+
+    def retrieve(
+        self,
+        query: str,
+        caller_groups: set[IdPGroup],
+        top_k: int = 3,
+    ) -> list[RetrievedChunk]:
+        return self._chunks[:top_k]
+
+
 @pytest.fixture
 def retrieve_fn(
+    eval_orchestrator: QueryOrchestrator,
     eval_retriever: tuple[QdrantRetrievalAdapter, list[str]],
-    users_map: dict[str, set[IdPGroup]],
 ) -> Callable[[str, str, int], dict[str, Any]]:
     """Phase 1 retrieval callable: retrieve_fn(query, user_id, top_k=3) -> dict.
 
     Adapts the production retrieval adapter without heuristic text branching,
     query keyword inspection, or lateral permissions probing.
     """
-    adapter, indexed_doc_ids = eval_retriever
+    _, indexed_doc_ids = eval_retriever
 
     def _retrieve(query: str, user_id: str, top_k: int = 3) -> dict[str, Any]:
-        ugroups = users_map.get(user_id, set())
-        # Retrieval executes strictly within caller authorized scope (Article 7 / FR-016)
-        chunks = adapter.retrieve(query, ugroups, top_k=top_k)
+        caller_context = eval_orchestrator.token_validator.validate_token(user_id)
+        _QUERIES_WITH_RETRIEVAL.add((query, user_id))
+        if not caller_context.groups:
+            return {"retrieved_doc_ids": [], "indexed_doc_ids": indexed_doc_ids}
+
+        # Retrieval executes strictly within caller authorized scope
+        chunks = eval_orchestrator.retriever.retrieve(
+            query,
+            set(caller_context.groups),
+            top_k=top_k,
+        )
         seen: list[str] = []
         for c in chunks:
             if c.doc_id not in seen:
                 seen.append(c.doc_id)
-        _QUERIES_WITH_RETRIEVAL.add((query, user_id))
         return {"retrieved_doc_ids": seen[:top_k], "indexed_doc_ids": indexed_doc_ids}
 
     return _retrieve
@@ -254,12 +275,21 @@ def generate_fn(
                         text=c["text"],
                         score=doc_score,
                         allowed_groups=[IdPGroup(g) for g in c["allowed_groups"]],
-                        status=c["status"],
-                        department=c["department"],
-                        classification=c["classification"],
+                        status=LifecycleStatus(c["status"]),
+                        department=Department(c["department"]),
+                        classification=Classification(c["classification"]),
                     )
                 )
-        result = eval_orchestrator.generator.generate(query, chunks, user_id)
+        orchestrator = QueryOrchestrator(
+            token_validator=eval_orchestrator.token_validator,
+            retriever=_PreparedContextRetriever(chunks),
+            generator=eval_orchestrator.generator,
+        )
+        result = orchestrator.execute(
+            query=query,
+            bearer_token=user_id,
+            top_k=max(len(chunks), 1),
+        )
         return {"answer": result.answer, "behavior": result.behavior.value}
 
     return _generate

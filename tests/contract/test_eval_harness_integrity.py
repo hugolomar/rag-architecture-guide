@@ -4,8 +4,6 @@ Enforces that evaluation wiring fixtures adapt only input and output shapes,
 preventing hardcoded query keywords, DocId literals, and lateral RBAC probing.
 """
 
-from __future__ import annotations
-
 import ast
 import json
 import re
@@ -30,7 +28,7 @@ def test_eval_wiring_contains_no_lateral_authorization_probe() -> None:
     """Assert evaluation fixtures never retrieve with widened group permissions (e.g. ALL_GROUPS).
 
     Lateral authorization probing (querying outside the caller's authorized scope
-    to infer if content exists elsewhere) violates Article 7 and Constitution Article 9.
+    to infer if content exists elsewhere) violates zero-trust security trimming.
     """
     content = EVALS_CONFTEST.read_text(encoding="utf-8")
     # Must not retrieve using ALL_GROUPS or synthetic root sets
@@ -107,3 +105,14 @@ def test_eval_wiring_contains_no_query_keyword_branching() -> None:
                 assert not any(fragment in lit for lit in conftest_literals), (
                     f"evals/conftest.py contains a multi-word query fragment from {suite_path.name}"
                 )
+
+
+def test_eval_wiring_routes_generation_through_query_orchestrator() -> None:
+    """Assert evaluation generation wiring invokes QueryOrchestrator rather than bypassing it."""
+    content = EVALS_CONFTEST.read_text(encoding="utf-8")
+    assert ".generator.generate(" not in content, (
+        "evals/conftest.py must execute through QueryOrchestrator instead of calling "
+        "generator.generate() directly, so entitlement gating and lifecycle sorting apply."
+    )
+    assert "QueryOrchestrator" in content
+    assert ".execute(" in content or ".execute_with_context(" in content

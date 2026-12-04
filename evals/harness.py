@@ -12,8 +12,6 @@ A ``generation`` case never asks the retriever, and receives
 ``expected_doc_ids`` as its context.
 """
 
-from __future__ import annotations
-
 import json
 import os
 import re
