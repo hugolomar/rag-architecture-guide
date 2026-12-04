@@ -33,20 +33,20 @@ jobs:
       - name: Run Quality Gates (scripts/check.sh)
         run: bash scripts/check.sh
 
-      - name: Run Integration Tests (Real Qdrant via Testcontainers)
-        run: uv run pytest tests/integration
-
       - name: Cache FastEmbed Evaluation Models
         uses: actions/cache@v4
         with:
           path: ~/.cache/fastembed
-          key: fastembed-eval-${{ runner.os }}-bge-small-en-v1.5-bm25
+          key: fastembed-eval-${{ runner.os }}-${{ hashFiles('src/config.py') }}
 
       - name: Warm Up Evaluation Embedding Models
         run: |
           export FASTEMBED_CACHE_PATH="${HOME}/.cache/fastembed"
           mkdir -p "${FASTEMBED_CACHE_PATH}"
-          uv run python -c "from fastembed import TextEmbedding, SparseTextEmbedding; TextEmbedding('BAAI/bge-small-en-v1.5', cache_dir='${FASTEMBED_CACHE_PATH}'); SparseTextEmbedding('Qdrant/bm25', cache_dir='${FASTEMBED_CACHE_PATH}')"
+          uv run python -c "from fastembed import SparseTextEmbedding, TextEmbedding; from src.config import SharedVectorSettings; cfg = SharedVectorSettings(_env_file=None); TextEmbedding(cfg.dense_model_name, cache_dir='${FASTEMBED_CACHE_PATH}'); SparseTextEmbedding(cfg.sparse_model_name, cache_dir='${FASTEMBED_CACHE_PATH}')"
+
+      - name: Run Integration Tests (Real Qdrant via Testcontainers)
+        run: uv run pytest tests/integration
 
       - name: Run Harness Selfcheck & Blocking PR Validation Suite (val_set)
         run: uv run pytest evals/test_harness_selfcheck.py evals/runners/test_regression_val.py

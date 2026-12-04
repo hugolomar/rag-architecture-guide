@@ -4,8 +4,6 @@ Enforces that every environment variable declared for services in docker-compose
 maps to an existing settings field in the corresponding service configuration model.
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest
@@ -181,3 +179,21 @@ def test_compose_keycloak_imports_realm_without_hardcoded_admin_password() -> No
     ]
     assert len(admin_pwd_entries) == 1
     assert "${KEYCLOAK_ADMIN_PASSWORD" in admin_pwd_entries[0]
+
+
+def test_model_warmup_sources_models_from_shared_vector_settings() -> None:
+    """Assert Dockerfiles, warmup script, and CI workflow source models from SharedVectorSettings."""
+    targets = [
+        ROOT / "docker" / "Dockerfile.api",
+        ROOT / "docker" / "Dockerfile.ingestion",
+        ROOT / "scripts" / "warmup_models.sh",
+        ROOT / ".github" / "workflows" / "ci.yml",
+    ]
+    for path in targets:
+        content = path.read_text(encoding="utf-8")
+        assert "bge-large-en-v1.5" not in content, (
+            f"{path.relative_to(ROOT)} still references unused BAAI/bge-large-en-v1.5"
+        )
+        assert "SharedVectorSettings" in content, (
+            f"{path.relative_to(ROOT)} must source model identifiers from SharedVectorSettings"
+        )
