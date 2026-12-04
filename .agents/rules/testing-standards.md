@@ -64,3 +64,11 @@ All test code in this repository must strictly adhere to these standards to ensu
 ## 9. In-Memory Test Doubles for Workflow Orchestrators
 - Application workflow orchestrators and CLI entrypoints must be verified at the unit tier using pure in-memory test doubles that nominally inherit from domain port contracts (e.g., `EmbedderPort`, `ChunkStorageWriterPort`).
 - This ensures 100% deterministic coverage of orchestration logic, lifecycle state transitions, and OpenTelemetry instrumentation in microsecond unit runs, completely decoupled from external network access, storage services, or heavy machine learning weights.
+
+## 10. Boundary Negative Tests & Mock Discipline
+When authoring or reviewing tests across unit, contract, and integration boundaries:
+- **Mandatory Failure-Mode Matrix**: Every external boundary (IdP token claims, vector DB payloads, LLM responses, HTTP delivery) must cover negative cases beyond the happy path:
+  - Partially malformed or unexpected external payloads (e.g., `None` chunk text, non-catalog IdP groups, empty entitlement lists).
+  - Concurrent access to lazily initialized or cached singletons when adapters run under thread pools.
+  - Full error-path guarantees (`401`, `500`, `502`, `504`), verifying both the governed response payload and that audit/RED telemetry still emit while prohibited downstream calls (such as retrieval after `deny_access`) are skipped.
+- **No Production Fallbacks for Test Mocks**: Never weaken production code with `except Exception` or synthetic fallback defaults so that unconfigured `MagicMock` objects pass unit tests; configure explicit parameters or stub return values inside the test instead.

@@ -18,3 +18,9 @@ Every adapter must nominally implement its corresponding domain port:
 - Inherit explicitly from the corresponding abstract base class in `src/domain/ports/`.
 - Adhere strictly to port signatures and return types without adding proprietary or provider-leaking parameters to the public contract.
 - **Allow-List Filtering**: Access control and lifecycle filtering at external storage or retrieval boundaries must be expressed as strict allow-lists, ensuring uncataloged or missing governance states are withheld by default.
+
+## 3. Shared Component Promotion & Concurrency Safety
+When promoting an existing component (such as a CLI/batch adapter or telemetry manager) into a shared multi-request service runtime:
+- **Audit Single-Thread Assumptions**: Re-verify all shared mutable state (lazy model loading, parity flags, caches) under concurrent execution (`asyncio.to_thread` / ASGI workers) and protect initialization or one-time checks with `threading.Lock`.
+- **Fail Loud on Corrupt Payloads & Unknown Config**: Never mask missing payload fields, `None` text values, or uncataloged model/provider states with silent fallbacks or default coercions.
+- **Tolerate Benign External Metadata Safely**: When external providers (such as an enterprise IdP) include extra non-catalog claims or roles alongside valid ones, filter or validate them deterministically into domain types rather than crashing with unhandled validation errors.

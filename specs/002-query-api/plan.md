@@ -122,12 +122,12 @@ src/
 │   │   ├── __init__.py
 │   │   ├── litellm_adapter.py       # LiteLLM Gemini Flash implementing GenerationPort
 │   │   └── mock_adapter.py          # Deterministic MockGenerationAdapter for tests/evals
-│   ├── embeddings/                  # (Reused from Stage A)
-│   │   └── fastembed_adapter.py
+│   ├── embeddings/                  # (Promoted & hardened from Stage A for concurrent runtime)
+│   │   └── fastembed_adapter.py     # Thread-safe lazy init, warmup(), fail-loud dimension lookup
 │   ├── storage/                     # (Reused from Stage A)
 │   │   └── qdrant_adapter.py
-│   └── telemetry/                   # (Reused from Stage A)
-│       └── otel_emitter.py          # TelemetryManager with flush lifecycle
+│   └── telemetry/                   # (Promoted & extended from Stage A for runtime API)
+│       └── otel_emitter.py          # TelemetryManager with RED metrics, audit logging, OTLP & flush lifecycle
 │
 ├── api/                             # Inbound Presentation Delivery Layer (Composition Root)
 │   ├── __init__.py

@@ -181,3 +181,14 @@ bash scripts/check.sh
 6. **Phase 6 (User Story 4)**: Depends on Phase 5. Delivers the HTTP API and OpenAPI contract.
 7. **Phase 7 (Evaluation Gate)**: Depends on Phase 5 (domain ports).
 8. **Phase 8 (Packaging & Polish)**: Depends on Phase 6 and Phase 7.
+
+---
+
+## Phase 9: Convergence
+
+- [X] T044 Short-circuit `deny_access` in `src/orchestration/query_orchestrator.py` via `resolve_behavior()` before calling `self.retriever.retrieve()` when `caller_context.groups` is empty, and add a unit test in `tests/unit/test_query_orchestrator.py` verifying `RetrievalPort.retrieve()` is not invoked for unentitled callers per FR-015 / US3-AC1 (partial)
+- [X] T045 Wire runtime API RED metrics and OTLP exporter configuration in `src/adapters/telemetry/otel_emitter.py` and `src/api/dependencies.py`, and emit structured audit/error telemetry plus OpenTelemetry span status on failed `POST /query` responses (`401`, `502`, `504`) in `src/api/routes/query.py` per FR-013 / Constitution Article 13 (partial)
+- [X] T046 Filter or validate non-catalog group strings in `OIDCValidatorAdapter.validate_token()` in `src/adapters/auth/oidc_validator.py` so unrecognized IdP groups do not raise an unhandled `pydantic.ValidationError` (HTTP 500) when constructing `CallerContext`, and add unit tests in `tests/unit/test_oidc_validator.py` for non-catalog and empty `groups` claims per FR-015 / US3-AC1 (partial)
+- [X] T047 Route `generate_fn` (and `end_to_end`/`security` evaluation execution) in `evals/conftest.py` through `QueryOrchestrator` / `resolve_behavior(caller_entitled=...)` and FR-014 sorting instead of calling `eval_orchestrator.generator.generate()` directly per plan: Article 9 / T035 (partial)
+- [X] T048 Sanitize XML delimiter tokens (`<evidence`, `</evidence>`) and control formatting sequences in the user `query` string inside `LiteLLMGenerationAdapter.build_prompt()` in `src/adapters/generation/litellm_adapter.py` and add unit tests in `tests/unit/test_generation_adapter.py` per spec Edge Case: Malicious Formatting and Special Tokens (partial)
+- [X] T049 Add `src.adapters.retrieval` to `forbidden_modules` under `[importlinter:contract:orchestration-isolation]` in `.importlinter` so concrete retrieval adapter imports from `src.orchestration` are blocked automatically per Constitution Article 12 / T010 (partial)

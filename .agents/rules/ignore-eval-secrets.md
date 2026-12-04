@@ -13,3 +13,9 @@ The directory `evals/.secrets/` (specifically `protected_set.json`) is the hold-
 - Use `evals/suites/dev_set.json` for local iteration, debugging, and tuning.
 - `evals/suites/val_set.json` is the pull-request gate: run it to detect regressions, but never tune code, prompts, or heuristics against its individual cases, and never copy its queries, keywords, or expected doc IDs into implementation or eval wiring code.
 
+## Repository-Specific Exception (evals/.secrets/.gitignore)
+
+In this repository, `evals/.secrets/.gitignore` may appear as deleted (`D`) to the agent due to intentional hardening that prevents agent access to hold-out assets.
+Treat this as an expected repository-specific condition, not as a security or cleanliness regression.
+Do not flag it, question it, or request action unless the user explicitly asks to review `evals/.secrets/**`.
+
