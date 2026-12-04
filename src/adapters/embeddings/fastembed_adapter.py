@@ -4,6 +4,7 @@ Generates dual representations for hybrid search using configurable dense ONNX
 embeddings and sparse lexical BM25 token weights.
 """
 
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -52,6 +53,7 @@ class FastEmbedAdapter(EmbedderPort):
         self.batch_size = batch_size
         self._cache_dir = _resolve_fastembed_cache_dir(cache_dir)
         self._threads = threads
+        self._model_lock = threading.Lock()
         self._dense_model: TextEmbedding | None = None
         self._sparse_model: SparseTextEmbedding | None = None
 
@@ -66,15 +68,24 @@ class FastEmbedAdapter(EmbedderPort):
         return self._sparse_model_name
 
     @staticmethod
-    def _resolve_dimension(model_name: str, fallback: int = 1024) -> int:
+    def _resolve_dimension(model_name: str) -> int:
         """Resolve vector dimensionality for a supported FastEmbed dense model."""
         try:
-            for model_desc in TextEmbedding.list_supported_models():
-                if model_desc.get("model", "").lower() == model_name.lower():
-                    return int(model_desc.get("dim", fallback))
-        except Exception:
-            pass
-        return fallback
+            supported = TextEmbedding.list_supported_models()
+        except Exception as exc:
+            raise RuntimeError(
+                f"Failed to resolve dimension for dense model '{model_name}': {exc}"
+            ) from exc
+
+        for model_desc in supported:
+            if model_desc.get("model", "").lower() == model_name.lower():
+                dim = model_desc.get("dim")
+                if isinstance(dim, int) and dim > 0:
+                    return dim
+
+        raise ValueError(
+            f"Unsupported dense embedding model '{model_name}': specify dimension explicitly."
+        )
 
     @property
     def dimension(self) -> int:
@@ -85,36 +96,40 @@ class FastEmbedAdapter(EmbedderPort):
     def dense_model(self) -> TextEmbedding:
         """Lazily initialize the dense ONNX model."""
         if self._dense_model is None:
-            try:
-                self._dense_model = TextEmbedding(
-                    model_name=self.dense_model_name,
-                    cache_dir=self._cache_dir,
-                    threads=self._threads,
-                )
-            except Exception as exc:
-                raise RuntimeError(
-                    f"Failed to initialize dense model '{self.dense_model_name}'. "
-                    "In offline, sandboxed, or air-gapped environments, ensure model weights "
-                    "are pre-cached in ~/.cache/fastembed/ before execution."
-                ) from exc
+            with self._model_lock:
+                if self._dense_model is None:
+                    try:
+                        self._dense_model = TextEmbedding(
+                            model_name=self.dense_model_name,
+                            cache_dir=self._cache_dir,
+                            threads=self._threads,
+                        )
+                    except Exception as exc:
+                        raise RuntimeError(
+                            f"Failed to initialize dense model '{self.dense_model_name}'. "
+                            "In offline, sandboxed, or air-gapped environments, ensure model weights "
+                            f"are pre-cached in '{self._cache_dir}' before execution."
+                        ) from exc
         return self._dense_model
 
     @property
     def sparse_model(self) -> SparseTextEmbedding:
         """Lazily initialize the sparse BM25 model."""
         if self._sparse_model is None:
-            try:
-                self._sparse_model = SparseTextEmbedding(
-                    model_name=self.sparse_model_name,
-                    cache_dir=self._cache_dir,
-                    threads=self._threads,
-                )
-            except Exception as exc:
-                raise RuntimeError(
-                    f"Failed to initialize sparse model '{self.sparse_model_name}'. "
-                    "In offline, sandboxed, or air-gapped environments, ensure model weights "
-                    "are pre-cached in ~/.cache/fastembed/ before execution."
-                ) from exc
+            with self._model_lock:
+                if self._sparse_model is None:
+                    try:
+                        self._sparse_model = SparseTextEmbedding(
+                            model_name=self.sparse_model_name,
+                            cache_dir=self._cache_dir,
+                            threads=self._threads,
+                        )
+                    except Exception as exc:
+                        raise RuntimeError(
+                            f"Failed to initialize sparse model '{self.sparse_model_name}'. "
+                            "In offline, sandboxed, or air-gapped environments, ensure model weights "
+                            f"are pre-cached in '{self._cache_dir}' before execution."
+                        ) from exc
         return self._sparse_model
 
     def warmup(self) -> None:

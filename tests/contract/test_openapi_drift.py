@@ -14,8 +14,15 @@ CONTRACT_PATH = Path("specs/002-query-api/contracts/openapi.yaml")
 
 
 # ==========================================
-# OPENAPI CONTRACT DRIFT TESTS (T034)
+# OPENAPI CONTRACT DRIFT TESTS
 # ==========================================
+
+
+def _load_openapi_spec() -> dict[str, Any]:
+    """Load and parse the canonical OpenAPI YAML specification."""
+    loaded: object = yaml.safe_load(CONTRACT_PATH.read_text(encoding="utf-8"))
+    assert isinstance(loaded, dict), "OpenAPI specification must parse into a mapping"
+    return loaded
 
 
 def test_openapi_contract_file_exists() -> None:
@@ -25,8 +32,7 @@ def test_openapi_contract_file_exists() -> None:
 
 def test_openapi_schema_drift_endpoint_and_methods() -> None:
     """Verify paths, HTTP methods, and operation IDs match openapi.yaml exactly."""
-    with open(CONTRACT_PATH, encoding="utf-8") as f:
-        spec_schema = yaml.safe_load(f)
+    spec_schema = _load_openapi_spec()
 
     runtime_schema = app.openapi()
 
@@ -56,8 +62,7 @@ def test_openapi_schema_drift_endpoint_and_methods() -> None:
 
 def test_openapi_schema_drift_responses() -> None:
     """Verify HTTP response status codes match contract."""
-    with open(CONTRACT_PATH, encoding="utf-8") as f:
-        spec_schema = yaml.safe_load(f)
+    spec_schema = _load_openapi_spec()
 
     runtime_schema = app.openapi()
     runtime_responses = runtime_schema["paths"]["/query"]["post"]["responses"]
@@ -75,8 +80,7 @@ def test_openapi_schema_drift_responses() -> None:
 
 def test_openapi_schema_drift_security_schemes() -> None:
     """Verify security schemes and requirement requirements match openapi.yaml."""
-    with open(CONTRACT_PATH, encoding="utf-8") as f:
-        spec_schema = yaml.safe_load(f)
+    spec_schema = _load_openapi_spec()
 
     runtime_schema = app.openapi()
 
@@ -97,8 +101,7 @@ def test_openapi_schema_drift_security_schemes() -> None:
 
 def test_openapi_schema_drift_component_schemas_and_constraints() -> None:
     """Exhaustively verify component schemas, property names, required fields, and constraints."""
-    with open(CONTRACT_PATH, encoding="utf-8") as f:
-        spec_schema = yaml.safe_load(f)
+    spec_schema = _load_openapi_spec()
 
     runtime_schema = app.openapi()
 

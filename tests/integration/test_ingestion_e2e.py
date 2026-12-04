@@ -147,10 +147,10 @@ def test_end_to_end_batch_ingestion(tmp_path: Path) -> None:
             dense_vec = p.vector["dense"]
             assert isinstance(dense_vec, list)
             assert len(dense_vec) == embedder.dimension
+            sparse_vec = p.vector["sparse"]
+            assert hasattr(sparse_vec, "indices")
+            assert hasattr(sparse_vec, "values")
+            assert len(sparse_vec.indices) > 0
+            assert len(sparse_vec.indices) == len(sparse_vec.values)
     finally:
         container_ctx.__exit__(None, None, None)
-        sparse_vec = p.vector["sparse"]
-        assert hasattr(sparse_vec, "indices")
-        assert hasattr(sparse_vec, "values")
-        assert len(sparse_vec.indices) > 0
-        assert len(sparse_vec.indices) == len(sparse_vec.values)

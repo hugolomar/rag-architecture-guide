@@ -13,7 +13,13 @@ from fastapi.testclient import TestClient
 from src.api.dependencies import get_orchestrator
 from src.api.main import app
 from src.api.schemas import ErrorResponse
-from src.domain.enums import BehaviorEnum, IdPGroup
+from src.domain.enums import (
+    BehaviorEnum,
+    Classification,
+    Department,
+    IdPGroup,
+    LifecycleStatus,
+)
 from src.domain.exceptions import GenerationProviderError, RetrievalProviderError
 from src.domain.ports.generation import GenerationPort
 from src.domain.ports.identity import TokenValidatorPort
@@ -63,10 +69,10 @@ class MockTestRetriever(RetrievalPort):
                     doc_id="DOC-ENG-001",
                     text="Docker deployment standards and configurations.",
                     score=0.91,
-                    allowed_groups=["engineering-core"],
-                    status="current",
-                    department="Engineering",
-                    classification="internal",
+                    allowed_groups=[IdPGroup.ENGINEERING_CORE],
+                    status=LifecycleStatus.CURRENT,
+                    department=Department.ENGINEERING,
+                    classification=Classification.INTERNAL,
                 )
             ]
         return []
@@ -270,3 +276,33 @@ def test_query_timeout_budget_exceeded_returns_504(test_client: TestClient) -> N
         assert err.error_code == "timeout_exceeded"
     finally:
         del app.dependency_overrides[get_orchestrator]
+
+
+def test_query_unhandled_exception_returns_governed_500_error_response() -> None:
+    """Verify unexpected internal exceptions return governed ErrorResponse JSON with HTTP 500."""
+
+    class ExplodingRetriever(RetrievalPort):
+        def retrieve(
+            self, query: str, caller_groups: set[IdPGroup], top_k: int = 3
+        ) -> list[RetrievedChunk]:
+            raise RuntimeError("sensitive internal traceback detail")
+
+    exploding_orchestrator = QueryOrchestrator(
+        token_validator=MockTestTokenValidator(),
+        retriever=ExplodingRetriever(),
+        generator=MockTestGenerator(),
+    )
+    app.dependency_overrides[get_orchestrator] = lambda: exploding_orchestrator
+    try:
+        client = TestClient(app, raise_server_exceptions=False)
+        response = client.post(
+            "/query",
+            headers={"Authorization": "Bearer valid-eng-token"},
+            json={"query": "How is deployment configured?", "top_k": 3},
+        )
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        err = ErrorResponse.model_validate(response.json())
+        assert err.error_code == "internal_error"
+        assert "sensitive internal traceback detail" not in err.detail
+    finally:
+        app.dependency_overrides.clear()

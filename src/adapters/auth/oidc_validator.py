@@ -18,9 +18,12 @@ from jwt.exceptions import (
     PyJWTError,
 )
 
+from src.domain.enums import IdPGroup
 from src.domain.exceptions import AuthenticationError
 from src.domain.ports.identity import TokenValidatorPort
 from src.domain.queries import CallerContext
+
+_VALID_IDP_GROUPS: frozenset[str] = frozenset(member.value for member in IdPGroup)
 
 
 class OIDCValidatorAdapter(TokenValidatorPort):
@@ -116,7 +119,7 @@ class OIDCValidatorAdapter(TokenValidatorPort):
         if raw_groups is None or not isinstance(raw_groups, list):
             raise AuthenticationError("Missing groups claim in token")
 
-        groups = {str(g) for g in raw_groups if isinstance(g, str)}
+        groups = {IdPGroup(g) for g in raw_groups if isinstance(g, str) and g in _VALID_IDP_GROUPS}
 
         return CallerContext(
             user_id=sub,

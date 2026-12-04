@@ -11,6 +11,7 @@ from qdrant_client import QdrantClient
 from qdrant_client.http import models
 from qdrant_client.http.exceptions import UnexpectedResponse
 
+from src.domain.exceptions import CollectionParityError, StorageProviderError
 from src.domain.models import VectorizedChunk
 from src.domain.ports.storage import ChunkStorageWriterPort
 
@@ -48,38 +49,46 @@ class QdrantStorageAdapter(ChunkStorageWriterPort):
             collection_name: Target Qdrant collection name.
 
         Raises:
-            ValueError: If an existing collection has mismatched dimensionality or
-                embedding model identity (Constitution Article 10).
+            CollectionParityError: If an existing collection has mismatched dimensionality
+                or embedding model identity.
+            StorageProviderError: If Qdrant communication or collection setup fails.
         """
-        collections = self.client.get_collections().collections
-        existing_names = {col.name for col in collections}
+        try:
+            collections = self.client.get_collections().collections
+            existing_names = {col.name for col in collections}
 
-        if collection_name not in existing_names:
-            # Configure named dense and sparse vectors with embedding model identity metadata
-            self.client.create_collection(
-                collection_name=collection_name,
-                vectors_config={
-                    "dense": models.VectorParams(
-                        size=self.vector_size,
-                        distance=models.Distance.COSINE,
-                    )
-                },
-                sparse_vectors_config={
-                    "sparse": models.SparseVectorParams(
-                        index=models.SparseIndexParams(on_disk=False),
-                        modifier=models.Modifier.IDF,
-                    )
-                },
-                metadata={
-                    "dense_model_name": self.dense_model_name,
-                    "sparse_model_name": self.sparse_model_name,
-                    "dense_dimension": self.vector_size,
-                },
-            )
-        else:
-            self._verify_collection_parity(collection_name)
+            if collection_name not in existing_names:
+                # Configure named dense and sparse vectors with embedding model identity metadata
+                self.client.create_collection(
+                    collection_name=collection_name,
+                    vectors_config={
+                        "dense": models.VectorParams(
+                            size=self.vector_size,
+                            distance=models.Distance.COSINE,
+                        )
+                    },
+                    sparse_vectors_config={
+                        "sparse": models.SparseVectorParams(
+                            index=models.SparseIndexParams(on_disk=False),
+                            modifier=models.Modifier.IDF,
+                        )
+                    },
+                    metadata={
+                        "dense_model_name": self.dense_model_name,
+                        "sparse_model_name": self.sparse_model_name,
+                        "dense_dimension": self.vector_size,
+                    },
+                )
+            else:
+                self._verify_collection_parity(collection_name)
 
-        self._ensure_payload_indexes(collection_name)
+            self._ensure_payload_indexes(collection_name)
+        except CollectionParityError:
+            raise
+        except Exception as exc:
+            raise StorageProviderError(
+                f"Failed to initialize Qdrant collection '{collection_name}': {exc}"
+            ) from exc
 
     def _verify_collection_parity(self, collection_name: str) -> None:
         """Verify existing collection vector dimensions and embedding model identity."""
@@ -88,7 +97,7 @@ class QdrantStorageAdapter(ChunkStorageWriterPort):
         if isinstance(vectors, dict) and "dense" in vectors:
             existing_dim = vectors["dense"].size
             if existing_dim != self.vector_size:
-                raise ValueError(
+                raise CollectionParityError(
                     f"Collection '{collection_name}' dense dimension mismatch: "
                     f"expected {self.vector_size}, found {existing_dim}. "
                     "Changing embedding models requires creating a new collection and re-indexing."
@@ -98,7 +107,7 @@ class QdrantStorageAdapter(ChunkStorageWriterPort):
         existing_dense = metadata.get("dense_model_name")
         existing_sparse = metadata.get("sparse_model_name")
         if existing_dense != self.dense_model_name or existing_sparse != self.sparse_model_name:
-            raise ValueError(
+            raise CollectionParityError(
                 f"Collection '{collection_name}' embedding model identity mismatch: "
                 f"expected ({self.dense_model_name}, {self.sparse_model_name}), "
                 f"found ({existing_dense}, {existing_sparse}). "
@@ -176,13 +185,18 @@ class QdrantStorageAdapter(ChunkStorageWriterPort):
         # Batch upsert in batches of 50
         batch_size = 50
         total_upserted = 0
-        for i in range(0, len(points), batch_size):
-            batch = points[i : i + batch_size]
-            self.client.upsert(
-                collection_name=collection_name,
-                points=batch,
-                wait=True,
-            )
-            total_upserted += len(batch)
+        try:
+            for i in range(0, len(points), batch_size):
+                batch = points[i : i + batch_size]
+                self.client.upsert(
+                    collection_name=collection_name,
+                    points=batch,
+                    wait=True,
+                )
+                total_upserted += len(batch)
+        except Exception as exc:
+            raise StorageProviderError(
+                f"Failed to upsert chunks into Qdrant collection '{collection_name}': {exc}"
+            ) from exc
 
         return total_upserted

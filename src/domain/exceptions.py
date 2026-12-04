@@ -17,5 +17,13 @@ class RetrievalProviderError(UpstreamProviderError):
     """Raised when hybrid vector search, embedding generation, or database access fails."""
 
 
+class StorageProviderError(UpstreamProviderError):
+    """Raised when vector store initialization, indexing, or persistence fails."""
+
+
+class CollectionParityError(StorageProviderError, ValueError):
+    """Raised when an existing vector collection mismatches expected dimension or model identity."""
+
+
 class GenerationProviderError(UpstreamProviderError):
     """Raised when external generative LLM provider fails or becomes unreachable."""

@@ -17,12 +17,14 @@ from src.domain.enums import (
 )
 from src.domain.exceptions import (
     AuthenticationError,
+    CollectionParityError,
     DomainError,
     GenerationProviderError,
     RetrievalProviderError,
+    StorageProviderError,
     UpstreamProviderError,
 )
-from src.domain.governance import resolve_behavior
+from src.domain.governance import prioritize_current_evidence, resolve_behavior
 from src.domain.queries import (
     CallerContext,
     Citation,
@@ -38,6 +40,7 @@ __all__ = [
     "ChunkId",
     "Citation",
     "Classification",
+    "CollectionParityError",
     "Department",
     "DocId",
     "DomainError",
@@ -49,7 +52,9 @@ __all__ = [
     "ManifestRecord",
     "RetrievalProviderError",
     "RetrievedChunk",
+    "StorageProviderError",
     "UpstreamProviderError",
     "VectorizedChunk",
+    "prioritize_current_evidence",
     "resolve_behavior",
 ]

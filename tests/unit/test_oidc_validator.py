@@ -290,3 +290,84 @@ def test_api_settings_includes_oidc_jwks_url() -> None:
         settings.oidc_jwks_url
         == "http://keycloak:8080/realms/enterprise/protocol/openid-connect/certs"
     )
+
+
+def test_non_catalog_groups_are_filtered_to_empty_entitlements(
+    rsa_key_pair: tuple[str, str],
+) -> None:
+    """Verify tokens carrying only unrecognized IdP groups resolve to an empty group set."""
+    from src.adapters.auth.oidc_validator import OIDCValidatorAdapter
+
+    private_pem, public_pem = rsa_key_pair
+    token = _build_test_token(
+        private_pem,
+        sub="user-unentitled",
+        groups=["default-roles-enterprise", "offline_access"],
+    )
+
+    validator = OIDCValidatorAdapter(
+        public_key=public_pem,
+        expected_issuer="https://idp.crateexpectations.example/realms/enterprise",
+        expected_audience="rag-query-api",
+    )
+
+    context = validator.validate_token(token)
+    assert context.user_id == "user-unentitled"
+    assert context.groups == set()
+
+
+def test_mixed_catalog_and_non_catalog_groups_retains_valid_entitlements(
+    rsa_key_pair: tuple[str, str],
+) -> None:
+    """Verify unrecognized IdP groups are ignored while valid catalog entitlements remain."""
+    from src.adapters.auth.oidc_validator import OIDCValidatorAdapter
+    from src.domain.enums import IdPGroup
+
+    private_pem, public_pem = rsa_key_pair
+    token = _build_test_token(
+        private_pem,
+        sub="user-mixed",
+        groups=["offline_access", "engineering-core", "uma_authorization"],
+    )
+
+    validator = OIDCValidatorAdapter(
+        public_key=public_pem,
+        expected_issuer="https://idp.crateexpectations.example/realms/enterprise",
+        expected_audience="rag-query-api",
+    )
+
+    context = validator.validate_token(token)
+    assert context.user_id == "user-mixed"
+    assert context.groups == {IdPGroup.ENGINEERING_CORE}
+
+
+def test_empty_groups_claim_returns_empty_entitlements(
+    rsa_key_pair: tuple[str, str],
+) -> None:
+    """Verify an explicit empty groups list resolves cleanly to an empty group set."""
+    from src.adapters.auth.oidc_validator import OIDCValidatorAdapter
+
+    private_pem, public_pem = rsa_key_pair
+    now = int(time.time())
+    token = jwt.encode(
+        {
+            "sub": "user-empty-groups",
+            "iss": "https://idp.crateexpectations.example/realms/enterprise",
+            "aud": "rag-query-api",
+            "iat": now - 10,
+            "exp": now + 3600,
+            "groups": [],
+        },
+        private_pem,
+        algorithm="RS256",
+    )
+
+    validator = OIDCValidatorAdapter(
+        public_key=public_pem,
+        expected_issuer="https://idp.crateexpectations.example/realms/enterprise",
+        expected_audience="rag-query-api",
+    )
+
+    context = validator.validate_token(token)
+    assert context.user_id == "user-empty-groups"
+    assert context.groups == set()

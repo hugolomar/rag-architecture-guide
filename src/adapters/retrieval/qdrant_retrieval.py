@@ -5,12 +5,14 @@ while strictly enforcing deterministic pre-inference security trimming (allowed_
 intersection) and lifecycle filtering (excluding archived documents).
 """
 
+import threading
 from typing import Any
 
 from qdrant_client import QdrantClient, models
 
 from src.domain.enums import Classification, Department, IdPGroup, LifecycleStatus
 from src.domain.exceptions import RetrievalProviderError
+from src.domain.governance import prioritize_current_evidence
 from src.domain.ports.embeddings import EmbedderPort
 from src.domain.ports.retrieval import RetrievalPort
 from src.domain.queries import RetrievedChunk
@@ -35,10 +37,11 @@ class QdrantRetrievalAdapter(RetrievalPort):
         self.client = client
         self.embedder = embedder
         self.collection_name = collection_name
+        self._parity_lock = threading.Lock()
         self._parity_verified = False
 
     def verify_collection_compatibility(self) -> None:
-        """Verify collection existence, dimension, and embedding model identity (Article 10).
+        """Verify collection existence, dimension, and embedding model identity.
 
         Raises:
             RetrievalProviderError: When the collection is missing, unreachable,
@@ -96,11 +99,13 @@ class QdrantRetrievalAdapter(RetrievalPort):
         Returns:
             List of authorized RetrievedChunk objects ordered by relevance.
         """
-        if not self._parity_verified:
-            self.verify_collection_compatibility()
-
         if not caller_groups:
             return []
+
+        if not self._parity_verified:
+            with self._parity_lock:
+                if not self._parity_verified:
+                    self.verify_collection_compatibility()
 
         try:
             # Vectorize query using dual dense and sparse channels
@@ -109,12 +114,12 @@ class QdrantRetrievalAdapter(RetrievalPort):
             sparse_batch = self.embedder.embed_sparse([query])
             sparse_indices, sparse_values = sparse_batch[0]
 
-            # Construct deterministic pre-inference security trimming filter using explicit allow-list (FR-004)
+            # Construct deterministic pre-inference security trimming filter using explicit allow-list
             filter_clause = models.Filter(
                 must=[
                     models.FieldCondition(
                         key="allowed_groups",
-                        match=models.MatchAny(any=list(caller_groups)),
+                        match=models.MatchAny(any=[g.value for g in caller_groups]),
                     ),
                     models.FieldCondition(
                         key="status",
@@ -155,7 +160,7 @@ class QdrantRetrievalAdapter(RetrievalPort):
                 collection_name=self.collection_name,
                 prefetch=prefetch,
                 query=models.FusionQuery(fusion=models.Fusion.RRF),
-                limit=top_k,
+                limit=top_k * 2,
             )
         except Exception as exc:
             raise RetrievalProviderError(f"Qdrant retrieval query failed: {exc}") from exc
@@ -183,7 +188,12 @@ class QdrantRetrievalAdapter(RetrievalPort):
                     f"Retrieved point '{chunk_id}' is missing required governance metadata"
                 )
 
-            text = str(payload.get("text", ""))
+            raw_text = payload.get("text")
+            if not isinstance(raw_text, str):
+                raise RetrievalProviderError(
+                    f"Retrieved point '{chunk_id}' is missing required text content"
+                )
+            text = raw_text
             score = float(point.score) if point.score is not None else 0.0
 
             try:
@@ -204,12 +214,5 @@ class QdrantRetrievalAdapter(RetrievalPort):
                     f"Retrieved point '{chunk_id}' contains invalid governance metadata: {exc}"
                 ) from exc
 
-        # Enforce lifecycle ordering: current documents take precedence over superseded/deprecated (FR-014)
-        retrieved.sort(
-            key=lambda c: (
-                0 if c.status == LifecycleStatus.CURRENT else 1,
-                -c.score,
-            )
-        )
-
-        return retrieved
+        # Enforce lifecycle ordering before truncating to top_k so current docs are not pushed out
+        return prioritize_current_evidence(retrieved)[:top_k]

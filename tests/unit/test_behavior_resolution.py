@@ -4,8 +4,6 @@ Verifies deterministic classification across entitlement denial, empty-evidence
 abstention, and proceeding to synthesis when authorized evidence is present.
 """
 
-from __future__ import annotations
-
 import inspect
 
 import pytest

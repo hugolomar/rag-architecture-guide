@@ -6,10 +6,29 @@ survives trimming, orchestration proceeds to synthesis where grounded answering,
 irrelevance-driven abstention, or policy-conflict clarification is resolved.
 """
 
-from __future__ import annotations
+from collections.abc import Sequence
 
-from src.domain.enums import BehaviorEnum
+from src.domain.enums import BehaviorEnum, LifecycleStatus
 from src.domain.queries import RetrievedChunk
+
+
+def prioritize_current_evidence(evidence: Sequence[RetrievedChunk]) -> list[RetrievedChunk]:
+    """Order current documents ahead of superseded/deprecated ones, preserving score order.
+
+    Args:
+        evidence: Authorized candidate chunks returned by retrieval.
+
+    Returns:
+        New list with CURRENT chunks ranked before DEPRECATED chunks, sorted by
+        descending relevance score within each lifecycle tier.
+    """
+    return sorted(
+        evidence,
+        key=lambda chunk: (
+            0 if chunk.status == LifecycleStatus.CURRENT else 1,
+            -chunk.score,
+        ),
+    )
 
 
 def resolve_behavior(

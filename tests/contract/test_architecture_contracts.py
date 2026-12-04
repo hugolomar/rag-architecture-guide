@@ -73,3 +73,26 @@ def test_concrete_adapters_inherit_from_domain_ports(adapter_cls: type, port_cls
     assert issubclass(adapter_cls, port_cls), (
         f"Architecture violation: {adapter_cls.__name__} must inherit from {port_cls.__name__}"
     )
+
+
+def test_importlinter_orchestration_contract_forbids_all_concrete_adapters() -> None:
+    """Verify .importlinter orchestration-isolation blocks all concrete adapter packages."""
+    import configparser
+    from pathlib import Path
+
+    config = configparser.ConfigParser()
+    config.read(Path(".importlinter"), encoding="utf-8")
+    forbidden_raw = config.get("importlinter:contract:orchestration-isolation", "forbidden_modules")
+    forbidden = {line.strip() for line in forbidden_raw.splitlines() if line.strip()}
+
+    expected_forbidden = {
+        "src.adapters.auth",
+        "src.adapters.embeddings",
+        "src.adapters.generation",
+        "src.adapters.retrieval",
+        "src.adapters.storage",
+    }
+    missing = expected_forbidden - forbidden
+    assert not missing, (
+        f".importlinter orchestration-isolation missing forbidden adapters: {sorted(missing)}"
+    )

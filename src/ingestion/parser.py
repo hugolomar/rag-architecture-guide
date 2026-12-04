@@ -39,7 +39,7 @@ def parse_markdown_document(
         for line in post.content.splitlines():
             stripped = line.strip()
             if stripped.startswith("# "):
-                title = stripped.lstrip("# ").strip()
+                title = stripped.removeprefix("# ").strip()
                 break
     if not title:
         title = file_path.stem.replace("-", " ").replace("_", " ").title()

@@ -4,8 +4,6 @@ Reads admin and development user passwords exclusively from environment
 variables so no credentials are stored in repository files or realm JSON.
 """
 
-from __future__ import annotations
-
 import json
 import os
 import sys

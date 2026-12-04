@@ -185,3 +185,35 @@ def test_cli_main_telemetry_flush_failure_returns_exit_code_4(
     exit_code = main()
 
     assert exit_code == 4
+
+
+@patch(
+    "src.ingestion.cli.run_ingestion_pipeline",
+)
+@patch("src.ingestion.cli.TelemetryManager")
+@patch("src.ingestion.cli.QdrantStorageAdapter")
+@patch("src.ingestion.cli.QdrantClient")
+@patch("src.ingestion.cli.FastEmbedAdapter")
+def test_cli_main_collection_parity_error_returns_exit_code_3(
+    mock_embedder_cls: MagicMock,
+    mock_qdrant_client_cls: MagicMock,
+    mock_storage_cls: MagicMock,
+    mock_telemetry_cls: MagicMock,
+    mock_run_pipeline: MagicMock,
+) -> None:
+    """Verify collection parity mismatches map to storage exit code 3 rather than manifest 1."""
+    from src.domain.exceptions import CollectionParityError
+
+    mock_run_pipeline.side_effect = CollectionParityError("model identity mismatch")
+    mock_telemetry = MagicMock()
+    mock_telemetry_cls.return_value = mock_telemetry
+
+    exit_code = main()
+
+    assert exit_code == 3
+    mock_telemetry.log.assert_called_with(
+        "ERROR",
+        "Vector store storage failure: model identity mismatch",
+        stage="storage",
+    )
+    mock_telemetry.flush_and_shutdown.assert_called_once()

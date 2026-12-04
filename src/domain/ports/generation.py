@@ -1,14 +1,14 @@
 """Abstract port for evidence-grounded generative answering."""
 
-import abc
+from abc import ABC, abstractmethod
 
 from src.domain.queries import GenerationResult, RetrievedChunk
 
 
-class GenerationPort(abc.ABC):
+class GenerationPort(ABC):
     """Abstract behavioral port for evidence-grounded generation."""
 
-    @abc.abstractmethod
+    @abstractmethod
     def generate(
         self,
         query: str,

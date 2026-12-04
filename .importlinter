@@ -40,6 +40,7 @@ forbidden_modules =
     src.adapters.storage
     src.adapters.embeddings
     src.adapters.generation
+    src.adapters.retrieval
     src.adapters.auth
     src.api
     src.config

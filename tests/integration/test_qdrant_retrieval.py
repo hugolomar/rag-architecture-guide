@@ -195,7 +195,7 @@ def test_lifecycle_filter_excludes_archived_documents(populated_qdrant: QdrantCl
 def test_retrieval_adapter_fails_loudly_on_embedding_model_mismatch(
     populated_qdrant: QdrantClient,
 ) -> None:
-    """Verify Article 10 model parity check rejects equal-dimension model mismatches."""
+    """Verify embedding model parity check rejects equal-dimension model mismatches."""
     from src.adapters.retrieval.qdrant_retrieval import QdrantRetrievalAdapter
     from src.domain.exceptions import RetrievalProviderError
 

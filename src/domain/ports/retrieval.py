@@ -1,15 +1,15 @@
 """Abstract port for security-trimmed hybrid retrieval."""
 
-import abc
+from abc import ABC, abstractmethod
 
 from src.domain.enums import IdPGroup
 from src.domain.queries import RetrievedChunk
 
 
-class RetrievalPort(abc.ABC):
+class RetrievalPort(ABC):
     """Abstract behavioral port for security-trimmed hybrid vector retrieval."""
 
-    @abc.abstractmethod
+    @abstractmethod
     def retrieve(
         self,
         query: str,

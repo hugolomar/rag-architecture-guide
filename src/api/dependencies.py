@@ -23,7 +23,11 @@ def build_qdrant_client(settings: APISettings) -> QdrantClient:
     """Construct a QdrantClient from runtime settings."""
     if settings.qdrant_in_memory:
         return QdrantClient(":memory:")
-    return QdrantClient(host=settings.qdrant_host, port=settings.qdrant_port)
+    return QdrantClient(
+        host=settings.qdrant_host,
+        port=settings.qdrant_port,
+        timeout=max(1, int(settings.timeout_budget_seconds)),
+    )
 
 
 def build_embedder(settings: APISettings) -> FastEmbedAdapter:
@@ -57,7 +61,6 @@ def build_generator(settings: APISettings) -> GenerationPort:
         model_name=settings.llm_model_name,
         timeout=settings.timeout_budget_seconds,
         api_key=settings.gemini_api_key.get_secret_value() or None,
-        local_model_cost_map=settings.litellm_local_model_cost_map,
     )
 
 
@@ -76,6 +79,7 @@ def build_telemetry_manager(settings: APISettings) -> TelemetryManager:
     return TelemetryManager(
         service_name=settings.otel_service_name,
         log_level=settings.log_level,
+        otlp_endpoint=settings.otel_exporter_otlp_endpoint,
     )
 
 
@@ -91,9 +95,10 @@ def get_token_validator(
 ) -> TokenValidatorPort:
     """Wire or retrieve singleton OIDC token validator adapter."""
     validator: TokenValidatorPort | None = getattr(request.app.state, "token_validator", None)
-    if validator is not None:
-        return validator
-    return build_token_validator(settings)
+    if validator is None:
+        validator = build_token_validator(settings)
+        request.app.state.token_validator = validator
+    return validator
 
 
 def get_qdrant_client(
@@ -102,9 +107,10 @@ def get_qdrant_client(
 ) -> QdrantClient:
     """Wire or retrieve singleton Qdrant client connection."""
     client: QdrantClient | None = getattr(request.app.state, "qdrant_client", None)
-    if client is not None:
-        return client
-    return build_qdrant_client(settings)
+    if client is None:
+        client = build_qdrant_client(settings)
+        request.app.state.qdrant_client = client
+    return client
 
 
 def get_retriever(
@@ -114,12 +120,14 @@ def get_retriever(
 ) -> RetrievalPort:
     """Wire or retrieve singleton Qdrant hybrid retrieval adapter."""
     retriever: RetrievalPort | None = getattr(request.app.state, "retriever", None)
-    if retriever is not None:
-        return retriever
-    embedder: FastEmbedAdapter | None = getattr(request.app.state, "embedder", None)
-    if embedder is None:
-        embedder = build_embedder(settings)
-    return build_retriever(settings, client=client, embedder=embedder)
+    if retriever is None:
+        embedder: FastEmbedAdapter | None = getattr(request.app.state, "embedder", None)
+        if embedder is None:
+            embedder = build_embedder(settings)
+            request.app.state.embedder = embedder
+        retriever = build_retriever(settings, client=client, embedder=embedder)
+        request.app.state.retriever = retriever
+    return retriever
 
 
 def get_generator(
@@ -128,9 +136,10 @@ def get_generator(
 ) -> GenerationPort:
     """Wire or retrieve singleton generation adapter (Mock or LiteLLM)."""
     generator: GenerationPort | None = getattr(request.app.state, "generator", None)
-    if generator is not None:
-        return generator
-    return build_generator(settings)
+    if generator is None:
+        generator = build_generator(settings)
+        request.app.state.generator = generator
+    return generator
 
 
 def get_telemetry_manager(
@@ -153,10 +162,11 @@ def get_orchestrator(
 ) -> QueryOrchestrator:
     """Wire or retrieve the central application query orchestrator."""
     orchestrator: QueryOrchestrator | None = getattr(request.app.state, "orchestrator", None)
-    if orchestrator is not None:
-        return orchestrator
-    return QueryOrchestrator(
-        token_validator=token_validator,
-        retriever=retriever,
-        generator=generator,
-    )
+    if orchestrator is None:
+        orchestrator = QueryOrchestrator(
+            token_validator=token_validator,
+            retriever=retriever,
+            generator=generator,
+        )
+        request.app.state.orchestrator = orchestrator
+    return orchestrator

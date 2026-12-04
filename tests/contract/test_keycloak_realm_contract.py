@@ -1,7 +1,5 @@
 """Contract tests verifying Keycloak dev realm parity with identity fixtures and domain enums."""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any

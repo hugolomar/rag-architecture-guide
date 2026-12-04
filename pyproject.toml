@@ -38,7 +38,11 @@ select = [
     "I",     # isort
     "UP",    # pyupgrade (modern Python 3.14 idioms)
     "B",     # flake8-bugbear (common bug patterns)
+    "C4",    # flake8-comprehensions (clean list/set/dict comprehensions)
+    "PTH",   # flake8-use-pathlib (prefer pathlib.Path over os.path/open)
     "S101",  # flake8-bandit (prohibits assert in runtime)
+    "S110",  # flake8-bandit (prohibits silent try-except-pass)
+    "S112",  # flake8-bandit (prohibits silent try-except-continue)
     "T20",   # flake8-print (prohibits print in production code)
     "PT009", # flake8-pytest-style (prohibits unittest assertions in tests)
     "PT011", # flake8-pytest-style (prohibits broad pytest.raises without match)
@@ -47,6 +51,9 @@ ignore = [
     "E501",  # line length handled by formatter
     "B905",  # zip() strict parameter
 ]
+
+[tool.ruff.lint.flake8-pytest-style]
+raises-extend-require-match-for = ["AssertionError", "RuntimeError"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101", "T201"]

@@ -1,10 +1,12 @@
 """FastAPI application factory, lifespan management, and global middlewares."""
 
+import os
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -26,6 +28,7 @@ from src.orchestration.query_orchestrator import QueryOrchestrator
 
 _HTTP_ERROR_CODES: dict[int, str] = {
     status.HTTP_401_UNAUTHORIZED: "authentication_error",
+    status.HTTP_500_INTERNAL_SERVER_ERROR: "internal_error",
     status.HTTP_502_BAD_GATEWAY: "upstream_provider_error",
     status.HTTP_504_GATEWAY_TIMEOUT: "timeout_exceeded",
 }
@@ -35,45 +38,49 @@ _HTTP_ERROR_CODES: dict[int, str] = {
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Manage application startup and graceful shutdown with telemetry flush."""
     settings = APISettings()
+    os.environ.setdefault(
+        "LITELLM_LOCAL_MODEL_COST_MAP",
+        "true" if settings.litellm_local_model_cost_map else "false",
+    )
     telemetry_manager: TelemetryManager | None = getattr(app.state, "telemetry_manager", None)
     if telemetry_manager is None or telemetry_manager.is_shutdown:
         telemetry_manager = build_telemetry_manager(settings)
         app.state.telemetry_manager = telemetry_manager
 
-    # Initialize singletons on startup to prevent per-request reloading
-    qdrant_client = build_qdrant_client(settings)
-    app.state.qdrant_client = qdrant_client
-
-    embedder = build_embedder(settings)
-    if not settings.qdrant_in_memory:
-        embedder.warmup()
-    app.state.embedder = embedder
-
-    retriever = build_retriever(settings, client=qdrant_client, embedder=embedder)
-    if not settings.qdrant_in_memory and qdrant_client.collection_exists(
-        settings.qdrant_collection
-    ):
-        retriever.verify_collection_compatibility()
-    app.state.retriever = retriever
-
-    generator = build_generator(settings)
-    if not settings.qdrant_in_memory and isinstance(generator, LiteLLMGenerationAdapter):
-        generator.warmup()
-    app.state.generator = generator
-
-    token_validator = build_token_validator(settings)
-    app.state.token_validator = token_validator
-
-    app.state.orchestrator = QueryOrchestrator(
-        token_validator=token_validator,
-        retriever=retriever,
-        generator=generator,
-    )
-
     try:
+        # Initialize singletons on startup to prevent per-request reloading
+        qdrant_client = build_qdrant_client(settings)
+        app.state.qdrant_client = qdrant_client
+
+        embedder = build_embedder(settings)
+        if not settings.qdrant_in_memory:
+            embedder.warmup()
+        app.state.embedder = embedder
+
+        retriever = build_retriever(settings, client=qdrant_client, embedder=embedder)
+        if not settings.qdrant_in_memory and qdrant_client.collection_exists(
+            settings.qdrant_collection
+        ):
+            retriever.verify_collection_compatibility()
+        app.state.retriever = retriever
+
+        generator = build_generator(settings)
+        if not settings.qdrant_in_memory and isinstance(generator, LiteLLMGenerationAdapter):
+            generator.warmup()
+        app.state.generator = generator
+
+        token_validator = build_token_validator(settings)
+        app.state.token_validator = token_validator
+
+        app.state.orchestrator = QueryOrchestrator(
+            token_validator=token_validator,
+            retriever=retriever,
+            generator=generator,
+        )
+
         yield
     finally:
-        # Guaranteed flush during server shutdown or unhandled runtime faults
+        # Guaranteed flush during server shutdown or unhandled startup/runtime faults
         telemetry_manager.flush_and_shutdown()
 
 
@@ -123,7 +130,16 @@ def create_app() -> FastAPI:
     ) -> JSONResponse:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            content={"detail": exc.errors()},
+            content={"detail": jsonable_encoder(exc.errors())},
+        )
+
+    # Catch-all handler so unexpected internal failures return governed ErrorResponse JSON
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        payload = ErrorResponse(detail="Internal server error", error_code="internal_error")
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content=payload.model_dump(),
         )
 
     return app

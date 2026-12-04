@@ -1,14 +1,14 @@
 """Abstract port for cryptographic bearer token validation and claim extraction."""
 
-import abc
+from abc import ABC, abstractmethod
 
 from src.domain.queries import CallerContext
 
 
-class TokenValidatorPort(abc.ABC):
+class TokenValidatorPort(ABC):
     """Abstract behavioral port for bearer token verification."""
 
-    @abc.abstractmethod
+    @abstractmethod
     def validate_token(self, token: str) -> CallerContext:
         """Validate bearer token signature, claims, and expiry, returning verified caller context.
 

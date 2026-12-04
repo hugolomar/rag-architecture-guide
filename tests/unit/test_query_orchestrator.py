@@ -6,7 +6,13 @@ retrieval, grounded generation, and behavior resolution using mock ports.
 
 import pytest
 
-from src.domain.enums import BehaviorEnum, IdPGroup
+from src.domain.enums import (
+    BehaviorEnum,
+    Classification,
+    Department,
+    IdPGroup,
+    LifecycleStatus,
+)
 from src.domain.exceptions import AuthenticationError
 from src.domain.ports.generation import GenerationPort
 from src.domain.ports.identity import TokenValidatorPort
@@ -93,10 +99,10 @@ def test_orchestrator_ground_answer_flow() -> None:
         doc_id="DOC-ENG-001",
         text="Docker deployment policy details.",
         score=0.95,
-        allowed_groups=["engineering-core"],
-        status="current",
-        department="Engineering",
-        classification="internal",
+        allowed_groups=[IdPGroup.ENGINEERING_CORE],
+        status=LifecycleStatus.CURRENT,
+        department=Department.ENGINEERING,
+        classification=Classification.INTERNAL,
     )
 
     validator = StubTokenValidator()
@@ -172,20 +178,20 @@ def test_orchestrator_delegates_tied_current_docs_to_generator_instead_of_domain
             doc_id="DOC-ENG-012",
             text="Resource constraints guidance.",
             score=0.5,
-            allowed_groups=["engineering-core"],
-            status="current",
-            department="Engineering",
-            classification="internal",
+            allowed_groups=[IdPGroup.ENGINEERING_CORE],
+            status=LifecycleStatus.CURRENT,
+            department=Department.ENGINEERING,
+            classification=Classification.INTERNAL,
         ),
         RetrievedChunk(
             chunk_id="DOC-ENG-010#c0",
             doc_id="DOC-ENG-010",
             text="OverlayFS driver guidance.",
             score=0.5,
-            allowed_groups=["engineering-core"],
-            status="current",
-            department="Engineering",
-            classification="internal",
+            allowed_groups=[IdPGroup.ENGINEERING_CORE],
+            status=LifecycleStatus.CURRENT,
+            department=Department.ENGINEERING,
+            classification=Classification.INTERNAL,
         ),
     ]
 
@@ -202,3 +208,30 @@ def test_orchestrator_delegates_tied_current_docs_to_generator_instead_of_domain
     )
 
     assert result.behavior == BehaviorEnum.ABSTAIN
+
+
+def test_orchestrator_denies_access_without_calling_retriever() -> None:
+    """Verify orchestrator short-circuits to deny_access without invoking retrieval."""
+    from src.orchestration.query_orchestrator import QueryOrchestrator
+
+    validator = StubTokenValidator(
+        context=CallerContext(user_id="user-no-groups", groups=set()),
+    )
+    retriever = StubRetrievalPort()
+    generator = StubGenerationPort()
+
+    orchestrator = QueryOrchestrator(
+        token_validator=validator,
+        retriever=retriever,
+        generator=generator,
+    )
+
+    result = orchestrator.execute(
+        query="What is the deployment policy?",
+        bearer_token="Bearer valid.token.no-groups",
+        top_k=3,
+    )
+
+    assert result.behavior == BehaviorEnum.DENY_ACCESS
+    assert result.citations == []
+    assert retriever.last_caller_groups is None

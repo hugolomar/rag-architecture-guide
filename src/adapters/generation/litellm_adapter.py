@@ -6,7 +6,7 @@ enforcing structured classification across grounded answers, abstention, and
 policy clarification with deterministic citation filtering.
 """
 
-import os
+import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -24,6 +24,18 @@ _CLARIFY_FALLBACK_ANSWER = (
     "Multiple conflicting active policies apply to this inquiry. "
     "Could you clarify which specific policy or scope you are asking about?"
 )
+
+
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_CLOSE_EVIDENCE_TAG_RE = re.compile(r"</evidence>", re.IGNORECASE)
+_OPEN_EVIDENCE_TAG_RE = re.compile(r"<evidence", re.IGNORECASE)
+
+
+def _sanitize_prompt_text(text: str) -> str:
+    """Strip control characters and escape XML evidence delimiter tags."""
+    cleaned = _CONTROL_CHAR_RE.sub("", text)
+    cleaned = _CLOSE_EVIDENCE_TAG_RE.sub("&lt;/evidence&gt;", cleaned)
+    return _OPEN_EVIDENCE_TAG_RE.sub("&lt;evidence", cleaned)
 
 
 class _SynthesisPayload(BaseModel):
@@ -45,7 +57,6 @@ class LiteLLMGenerationAdapter(GenerationPort):
         temperature: float = 0.0,
         timeout: float = 10.0,
         api_key: str | None = None,
-        local_model_cost_map: bool = True,
     ) -> None:
         """Initialize the LiteLLM adapter.
 
@@ -54,20 +65,14 @@ class LiteLLMGenerationAdapter(GenerationPort):
             temperature: Sampling temperature (default 0.0 for deterministic grounding).
             timeout: Request timeout in seconds passed directly to LiteLLM.
             api_key: Optional provider API key passed directly to LiteLLM.
-            local_model_cost_map: Whether to force LiteLLM's bundled cost map without remote fetch.
         """
         self.model_name = model_name
         self.temperature = temperature
         self.timeout = timeout
         self._api_key = api_key.strip() if api_key and api_key.strip() else None
-        self.local_model_cost_map = local_model_cost_map
-        os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "true" if local_model_cost_map else "false"
 
     def warmup(self) -> None:
         """Eagerly import LiteLLM during service startup so first query avoids cold-import latency."""
-        os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = (
-            "true" if self.local_model_cost_map else "false"
-        )
         import litellm
 
         _ = litellm
@@ -84,16 +89,14 @@ class LiteLLMGenerationAdapter(GenerationPort):
         """
         evidence_blocks = []
         for chunk in context:
-            # Escape XML delimiter tags to prevent prompt injection boundary escapes
-            sanitized_text = chunk.text.replace("</evidence>", "&lt;/evidence&gt;").replace(
-                "<evidence", "&lt;evidence"
-            )
+            sanitized_text = _sanitize_prompt_text(chunk.text)
             evidence_blocks.append(
                 f'<evidence doc_id="{chunk.doc_id}" chunk_id="{chunk.chunk_id}">\n'
                 f"{sanitized_text}\n"
                 f"</evidence>"
             )
         joined_evidence = "\n\n".join(evidence_blocks)
+        sanitized_query = _sanitize_prompt_text(query)
 
         return (
             "You are an enterprise knowledge assistant. Evaluate the <evidence> blocks below "
@@ -106,7 +109,7 @@ class LiteLLMGenerationAdapter(GenerationPort):
             "4. Set behavior='clarify' only when the evidence contains two or more mutually incompatible "
             "active policies for an ambiguous question; ask a concise clarifying question naming the "
             "conflicting scopes/policies and leave cited_chunk_ids empty.\n\n"
-            f"Question: {query}\n\n"
+            f"Question: {sanitized_query}\n\n"
             f"Evidence:\n{joined_evidence}\n\n"
             "Structured JSON Response:"
         )

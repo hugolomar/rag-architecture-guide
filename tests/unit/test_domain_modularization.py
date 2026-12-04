@@ -79,11 +79,15 @@ def test_citation_model_validation() -> None:
 
 def test_caller_context_validation() -> None:
     """Verify CallerContext attributes and group membership."""
+    from src.domain.enums import IdPGroup
     from src.domain.queries import CallerContext
 
-    ctx = CallerContext(user_id="user-123", groups={"engineering-core", "all-employees"})
+    ctx = CallerContext(
+        user_id="user-123",
+        groups={IdPGroup.ENGINEERING_CORE, IdPGroup.ALL_EMPLOYEES},
+    )
     assert ctx.user_id == "user-123"
-    assert "engineering-core" in ctx.groups
+    assert IdPGroup.ENGINEERING_CORE in ctx.groups
 
     with pytest.raises(ValidationError, match="extra"):
         CallerContext.model_validate({"user_id": "u1", "groups": ["g1"], "forged": True})

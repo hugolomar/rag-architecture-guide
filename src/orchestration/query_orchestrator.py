@@ -6,8 +6,8 @@ Implements the central query application service that executes:
 3. Evidence-grounded generation and behavior resolution (GenerationPort).
 """
 
-from src.domain.enums import BehaviorEnum, LifecycleStatus
-from src.domain.governance import resolve_behavior
+from src.domain.enums import BehaviorEnum
+from src.domain.governance import prioritize_current_evidence, resolve_behavior
 from src.domain.ports.generation import GenerationPort
 from src.domain.ports.identity import TokenValidatorPort
 from src.domain.ports.retrieval import RetrievalPort
@@ -83,6 +83,17 @@ class QueryOrchestrator:
         caller_context = self.token_validator.validate_token(bearer_token)
         caller_entitled = len(caller_context.groups) > 0
 
+        if not caller_entitled:
+            pre_behavior = resolve_behavior(caller_entitled=False, evidence=[])
+            return (
+                GenerationResult(
+                    answer="Access denied: you do not hold an applicable entitlement for this service.",
+                    behavior=pre_behavior,
+                    citations=[],
+                ),
+                caller_context,
+            )
+
         # 2. Security-Trimmed Hybrid Retrieval
         evidence = self.retriever.retrieve(
             query=query,
@@ -90,30 +101,14 @@ class QueryOrchestrator:
             top_k=top_k,
         )
 
-        # 3. Order current documents ahead of superseded/deprecated (FR-014)
-        evidence = sorted(
-            evidence,
-            key=lambda c: (
-                0 if c.status == LifecycleStatus.CURRENT else 1,
-                -c.score,
-            ),
-        )
+        # 3. Order current documents ahead of superseded/deprecated
+        evidence = prioritize_current_evidence(evidence)
 
         # 4. Deterministic Pre-Synthesis Behavior Resolution
         behavior = resolve_behavior(
             caller_entitled=caller_entitled,
             evidence=evidence,
         )
-
-        if behavior == BehaviorEnum.DENY_ACCESS:
-            return (
-                GenerationResult(
-                    answer="Access denied: you do not hold an applicable entitlement for this service.",
-                    behavior=BehaviorEnum.DENY_ACCESS,
-                    citations=[],
-                ),
-                caller_context,
-            )
 
         if behavior == BehaviorEnum.ABSTAIN:
             return (
