@@ -72,3 +72,11 @@ When authoring or reviewing tests across unit, contract, and integration boundar
   - Concurrent access to lazily initialized or cached singletons when adapters run under thread pools.
   - Full error-path guarantees (`401`, `500`, `502`, `504`), verifying both the governed response payload and that audit/RED telemetry still emit while prohibited downstream calls (such as retrieval after `deny_access`) are skipped.
 - **No Production Fallbacks for Test Mocks**: Never weaken production code with `except Exception` or synthetic fallback defaults so that unconfigured `MagicMock` objects pass unit tests; configure explicit parameters or stub return values inside the test instead.
+
+## 11. HTTP Contract vs Integration Classification
+- **TestClient with Stubs Is Not Integration**: Tests that use `fastapi.testclient.TestClient` with dependency overrides, stub ports, or in-memory doubles must be classified as `unit` or `contract`, not `integration`.
+- **Integration Means Real Infrastructure**: `tests/integration/` is reserved for real external runtime dependencies (e.g., Qdrant/Keycloak containers, real sockets, or real remote clients).
+
+## 12. Stub Behavior Determinism and Metric Assertions
+- **No Query-Keyword Gating in Generic Stubs**: Retrievers/generators used as generic doubles for HTTP contract tests must not branch on hardcoded query keywords (e.g., `if "deployment" in query`), unless the test explicitly validates query parsing logic.
+- **Metrics Must Assert Deltas**: Metric tests must validate a counter/histogram data-point change after the triggering action, not only that metric names exist in the provider.

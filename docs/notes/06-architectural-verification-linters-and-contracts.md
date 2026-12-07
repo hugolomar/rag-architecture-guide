@@ -25,7 +25,7 @@ Architectural enforcement is partitioned across three non-overlapping layers:
 | :--- | :--- | :--- | :--- | :--- |
 | **Layer & module isolation** | Inward dependency direction; no leakage of infrastructure or adapters into domain or orchestration | `import-linter` | Static graph analysis (`uv run lint-imports`) | Articles 2, 12 · ADR 0016 |
 | **Class contract structure** | Ports inherit from `abc.ABC` with `@abstractmethod`; concrete adapters explicitly inherit from domain ports | `pytest` + `inspect` | In-memory reflection in `tests/contract/` | Articles 3, 12 |
-| **Interface type safety** | Signature compatibility, return types (`Sequence[VectorizedChunk]`), and strict domain enums | `mypy --strict` | Static type checking (`uv run mypy src tests`) | Articles 1, 4 · ADR 0016 |
+| **Interface type safety** | Signature compatibility, return types (`Sequence[VectorizedChunk]`), and strict domain enums | `mypy --strict` | Static type checking (`uv run mypy src tests evals`) | Articles 1, 4 · ADR 0016 |
 | **External boundary drift** | Governance manifest schema compliance and API OpenAPI contracts | `pytest` + `pydantic` / `spectral` | Contract tests in `tests/contract/` | Articles 4, 12 · ADR 0007 |
 
 ---
@@ -42,7 +42,7 @@ Architectural enforcement is partitioned across three non-overlapping layers:
    - **Rule:** The batch ingestion orchestrator must have zero imports from concrete storage or embedding adapters (`src.adapters.storage`, `src.adapters.embeddings`, `qdrant_client`, `fastembed`).
    - **Rationale:** Orchestration must interact strictly with domain ports via dependency injection; wiring concrete adapters is confined exclusively to the composition root (`src.ingestion.cli.py`).
 3. **`orchestration-isolation` (`src.orchestration`):**
-   - **Rule:** Runtime query orchestration must have zero imports from concrete infrastructure adapters (`src.adapters.storage`, `src.adapters.embeddings`, `src.adapters.generation`, `src.adapters.auth`), `src.api`, `src.config`, or third-party SDKs (`qdrant_client`, `fastembed`, `litellm`, `jwt`).
+   - **Rule:** Runtime query orchestration must have zero imports from concrete infrastructure adapters (`src.adapters.storage`, `src.adapters.embeddings`, `src.adapters.generation`, `src.adapters.retrieval`, `src.adapters.auth`), `src.api`, `src.config`, or third-party SDKs (`qdrant_client`, `fastembed`, `litellm`, `jwt`).
    - **Rationale:** Keeps application orchestration decoupled from HTTP transport, environment configuration, and provider clients.
 4. **`api-boundary-isolation` (`src.api.routes`, `src.api.schemas`):**
    - **Rule:** HTTP route handlers and presentation schemas must not import concrete infrastructure adapters, `src.ingestion`, or third-party infrastructure SDKs directly (wiring goes through `src.api.dependencies`).
@@ -100,7 +100,7 @@ To guarantee fast feedback and zero test suite pollution, Stage A checks execute
 uv run ruff check .
 
 # 2. Strict static typing and port signature matching
-uv run mypy src tests
+uv run mypy src tests evals
 
 # 3. Hexagonal layer boundary and import graph verification
 uv run lint-imports

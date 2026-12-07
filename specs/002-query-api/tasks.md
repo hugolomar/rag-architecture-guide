@@ -114,8 +114,8 @@ uv run pytest tests/unit/test_behavior_resolution.py tests/unit/test_query_orche
 
 ### Tests for User Story 4 (Write FIRST — must fail)
 - [x] T024 [P] [US4] Write comprehensive contract drift test in `tests/contract/test_openapi_drift.py` comparing endpoint routes, operation IDs, status codes, component schemas, field constraints, and security requirements against `specs/002-query-api/contracts/openapi.yaml` (FR-011).
-- [x] T025 [P] [US4] Write end-to-end integration tests in `tests/integration/test_query_api_e2e.py` testing `POST /query` via FastAPI `TestClient` (asserting status codes `200`, `401`, `422`, `502`, `504`).
-- [x] T026 [P] [US4] Write telemetry integration tests in `tests/integration/test_api_telemetry.py` verifying trace ID propagation, latency calculation, and bearer token redaction in logs.
+- [x] T025 [P] [US4] Write HTTP contract tests in `tests/contract/test_query_api_http_contract.py` testing `POST /query` and `GET /healthz` via FastAPI `TestClient` with deterministic port doubles (asserting status codes `200`, `401`, `422`, `500`, `502`, `504`).
+- [x] T026 [P] [US4] Write telemetry contract tests in `tests/contract/test_query_api_telemetry_contract.py` verifying trace ID propagation, latency calculation, RED metric deltas, and bearer token/credential redaction in logs and spans.
 - [x] T027 [P] [US4] Write unit tests in `tests/unit/test_api_dependencies.py` verifying lifespan singleton reuse (including `token_validator`), `LOG_LEVEL`/`OTEL_*` settings aliases, and dynamic timeout error budget reporting.
 
 ### Implementation for User Story 4
@@ -129,8 +129,7 @@ uv run pytest tests/unit/test_behavior_resolution.py tests/unit/test_query_orche
 
 **Verification**:
 ```bash
-uv run pytest tests/contract/test_openapi_drift.py -m contract
-uv run pytest tests/integration/test_query_api_e2e.py tests/integration/test_api_telemetry.py -m integration
+uv run pytest tests/contract/test_openapi_drift.py tests/contract/test_query_api_http_contract.py tests/contract/test_query_api_telemetry_contract.py -m contract
 ```
 
 ---

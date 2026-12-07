@@ -8,7 +8,7 @@
 
 This feature implements the **Runtime Plane (Stage B)** of the Governed RAG system. It exposes a secure, observable, contract-first HTTP service that allows authenticated enterprise callers to execute natural language queries against the governed knowledge base.
 
-The runtime enforces Zero-Trust security at the perimeter: inbound requests must supply an OIDC Bearer token validated via Keycloak/JWKS, extracting authoritative subject identity (`user_id`) and group claims (`groups`). It vectorizes queries using dual dense (`bge-small`) and sparse (`bm25`) FastEmbed representations matching the ingestion pipeline, performs hybrid retrieval in Qdrant with deterministic pre-inference security trimming (`allowed_groups ∩ caller.groups != ∅` and `status != archived`), deterministically short-circuits `deny_access` and empty-evidence `abstain` via `resolve_behavior()`, and grounds synthesis via in-process LiteLLM structured outputs (Gemini Flash baseline) within protective prompt delimiters to emit `ground_answer`, synthesis `abstain`, or policy-conflict `clarify`. It propagates OpenTelemetry distributed traces and latency metrics under a strict 10-second budget.
+The runtime enforces Zero-Trust security at the perimeter: inbound requests must supply an OIDC Bearer token validated via Keycloak/JWKS, extracting authoritative subject identity (`user_id`) and group claims (`groups`). It vectorizes queries using dual dense (`bge-small`) and sparse (`bm25`) FastEmbed representations matching the ingestion pipeline, performs hybrid retrieval in Qdrant with deterministic pre-inference security trimming (`allowed_groups ∩ caller.groups != ∅` and `status` in `[current, deprecated]`), deterministically short-circuits `deny_access` and empty-evidence `abstain` via `resolve_behavior()`, and grounds synthesis via in-process LiteLLM structured outputs (Gemini Flash baseline) within protective prompt delimiters to emit `ground_answer`, synthesis `abstain`, or policy-conflict `clarify`. It propagates OpenTelemetry distributed traces and latency metrics under a strict 10-second budget.
 
 Retrieval is never executed outside the caller's authorized scope, so per-document denial is unknowable by design: `deny_access` is reserved for callers without an applicable entitlement, and every other empty-evidence outcome resolves to a uniform `abstain`. Superseded documents stay retrievable with current versions taking precedence; only `archived` content is withheld entirely.
 
@@ -145,25 +145,28 @@ src/
     └── query_orchestrator.py        # QueryOrchestrator: coordinates retrieval -> generation -> behavior classification
 
 tests/
-├── unit/                            # Pure unit tests (isolated, fast, no I/O)
-│   ├── test_api_dependencies.py     # Singleton reuse, LOG_LEVEL/OTEL aliases, dynamic timeout error detail
-│   ├── test_domain_modularization.py # Validates domain module split and public re-exports
-│   ├── test_behavior_resolution.py  # Validates the deterministic pre-synthesis precedence rule (FR-015)
-│   ├── test_fastembed_initialization.py # Defensive model initialization, cache dir, and warmup checks
-│   ├── test_query_orchestrator.py   # Orchestrator logic with in-memory port doubles
-│   ├── test_generation_adapter.py   # Prompt delimiters, injection defense, structured synthesis, citation filtering
-│   ├── test_oidc_validator.py       # JWT claim parsing and JWKS/PEM validation with fixture keys
-│   └── test_qdrant_adapter.py        # Collection indexes, parity enforcement, and retrieval payload validation
+├── unit/                                  # Pure unit tests (isolated, fast, no I/O)
+│   ├── test_api_dependencies.py           # Singleton reuse, LOG_LEVEL/OTEL aliases, dynamic timeout error detail
+│   ├── test_behavior_resolution.py        # Validates the deterministic pre-synthesis precedence rule (FR-015)
+│   ├── test_domain_modularization.py      # Validates domain module split and public re-exports
+│   ├── test_fastembed_initialization.py   # Defensive model initialization, cache dir, and warmup checks
+│   ├── test_generation_adapter.py         # Prompt delimiters, injection defense, structured synthesis, citation filtering
+│   ├── test_oidc_validator.py             # JWT claim parsing and JWKS/PEM validation with fixture keys
+│   ├── test_qdrant_adapter.py             # Collection indexes, parity enforcement, and retrieval payload validation
+│   ├── test_query_orchestrator.py         # Orchestrator logic with in-memory port doubles
+│   └── test_telemetry.py                  # Structured JSON audit logs, RED metrics, OTLP setup, and scrubbing
 │
-├── contract/                        # Interface contract tests
-│   ├── test_docker_compose_contracts.py # Compose env mapping and SharedVectorSettings default parity
-│   ├── test_keycloak_realm_contract.py  # Validates realm-enterprise.json clients, roles, and seed users
-│   └── test_openapi_drift.py        # Validates FastAPI schema matches contracts/openapi.yaml
+├── contract/                              # Interface & HTTP contract tests
+│   ├── test_architecture_contracts.py     # Abstract port contracts, adapter subtyping, .importlinter parity
+│   ├── test_docker_compose_contracts.py   # Compose env mapping and SharedVectorSettings default parity
+│   ├── test_eval_harness_integrity.py     # Zero-cheating and QueryOrchestrator routing invariants
+│   ├── test_keycloak_realm_contract.py    # Validates realm-enterprise.json clients, roles, and seed users
+│   ├── test_openapi_drift.py              # Validates FastAPI schema matches contracts/openapi.yaml
+│   ├── test_query_api_http_contract.py    # FastAPI TestClient HTTP contract tests (200, 401, 422, 500, 502, 504)
+│   └── test_query_api_telemetry_contract.py # Trace propagation, RED metric deltas, and token scrubbing contracts
 │
-└── integration/                     # Integration tests against real infrastructure
-    ├── test_qdrant_retrieval.py     # Hybrid retrieval with pre-filtering against a real Qdrant container
-    ├── test_query_api_e2e.py        # FastAPI TestClient end-to-end tests (200, 401, 422, 502, 504)
-    └── test_api_telemetry.py        # Trace propagation, latency_ms header/body, and token scrubbing
+└── integration/                           # Integration tests against real infrastructure
+    └── test_qdrant_retrieval.py           # Hybrid retrieval with pre-filtering against a real Qdrant container
 
 evals/
 ├── conftest.py                      # Wires the suites to the production composition root (no per-case logic)

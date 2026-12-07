@@ -1,7 +1,7 @@
-"""Integration tests for telemetry propagation and data hygiene in API endpoints.
+"""Telemetry contract tests for FastAPI /query.
 
-Verifies distributed trace ID propagation, latency calculation, and sensitive
-credential scrubbing.
+Verifies trace propagation, structured audit logging hygiene, and RED metric
+updates using TestClient plus deterministic in-memory orchestration doubles.
 """
 
 import json
@@ -25,22 +25,27 @@ from src.domain.ports.retrieval import RetrievalPort
 from src.domain.queries import CallerContext, Citation, GenerationResult, RetrievedChunk
 from src.orchestration.query_orchestrator import QueryOrchestrator
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.contract
 
 
 class DummyValidator(TokenValidatorPort):
-    """Stub validator returning valid user."""
+    """Stub validator returning a valid employee caller."""
 
     def validate_token(self, token: str) -> CallerContext:
+        _ = token
         return CallerContext(user_id="user-tel", groups={IdPGroup.ALL_EMPLOYEES})
 
 
 class DummyRetriever(RetrievalPort):
-    """Stub retriever returning 1 chunk."""
+    """Stub retriever returning a single governed chunk."""
 
     def retrieve(
-        self, query: str, caller_groups: set[IdPGroup], top_k: int = 3
+        self,
+        query: str,
+        caller_groups: set[IdPGroup],
+        top_k: int = 3,
     ) -> list[RetrievedChunk]:
+        _ = (query, caller_groups, top_k)
         return [
             RetrievedChunk(
                 chunk_id="DOC-TEL-001#c0",
@@ -56,32 +61,59 @@ class DummyRetriever(RetrievalPort):
 
 
 class DummyGenerator(GenerationPort):
-    """Stub generator."""
+    """Stub generator returning a deterministic grounded answer."""
 
-    def generate(self, query: str, context: list[RetrievedChunk], user_id: str) -> GenerationResult:
+    def generate(
+        self,
+        query: str,
+        context: list[RetrievedChunk],
+        user_id: str,
+    ) -> GenerationResult:
+        _ = (query, user_id)
         return GenerationResult(
             answer="Telemetry test answer.",
             behavior=BehaviorEnum.GROUND_ANSWER,
-            citations=[Citation(doc_id="DOC-TEL-001", chunk_id="DOC-TEL-001#c0")],
+            citations=[Citation(doc_id=context[0].doc_id, chunk_id=context[0].chunk_id)],
         )
 
 
-@pytest.fixture
-def telemetry_client() -> Iterator[TestClient]:
-    """Fixture providing TestClient with mock orchestrator."""
-    orchestrator = QueryOrchestrator(
+def _build_orchestrator() -> QueryOrchestrator:
+    """Construct a deterministic baseline orchestrator for API telemetry contract tests."""
+    return QueryOrchestrator(
         token_validator=DummyValidator(),
         retriever=DummyRetriever(),
         generator=DummyGenerator(),
     )
-    app.dependency_overrides[get_orchestrator] = lambda: orchestrator
+
+
+@pytest.fixture
+def telemetry_client() -> Iterator[TestClient]:
+    """Fixture providing TestClient with deterministic dependency overrides."""
+    app.dependency_overrides[get_orchestrator] = _build_orchestrator
     client = TestClient(app)
     yield client
     app.dependency_overrides.clear()
 
 
+def _counter_total(metric_name: str) -> float:
+    """Return the aggregate value of a named in-memory OTEL counter metric."""
+    manager = app.state.telemetry_manager
+    metrics_data = manager.metric_reader.get_metrics_data()
+    assert metrics_data is not None
+
+    total = 0.0
+    for resource_metric in metrics_data.resource_metrics:
+        for scope_metric in resource_metric.scope_metrics:
+            for metric in scope_metric.metrics:
+                if metric.name != metric_name:
+                    continue
+                for point in getattr(metric.data, "data_points", []):
+                    total += float(getattr(point, "value", 0.0))
+    return total
+
+
 # ==========================================
-# TELEMETRY & ATTRIBUTE TESTS
+# TELEMETRY & AUDIT CONTRACT TESTS
 # ==========================================
 
 
@@ -89,7 +121,7 @@ def test_query_returns_valid_trace_id_and_latency(
     telemetry_client: TestClient,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Verify active span trace_id, X-Request-ID propagation, audit log fields, and scrubbing."""
+    """Verify successful queries emit trace identifiers and scrubbed audit logs."""
     response = telemetry_client.post(
         "/query",
         headers={
@@ -108,7 +140,6 @@ def test_query_returns_valid_trace_id_and_latency(
     assert isinstance(data["latency_ms"], float)
     assert data["latency_ms"] >= 0.0
 
-    # Verify structured audit log emitted to stdout without PII or body text
     captured = capsys.readouterr()
     log_lines = [line for line in captured.out.splitlines() if line.strip().startswith("{")]
     assert log_lines, "Expected structured JSON audit log on stdout"
@@ -121,28 +152,29 @@ def test_query_returns_valid_trace_id_and_latency(
     assert isinstance(audit_record["latency_ms"], float)
     assert len(audit_record["span_id"]) == 16
 
-    # Ensure raw credentials and chunk body text never leak into stdout logs
     assert "secret-test-token-12345" not in captured.out
     assert "Telemetry sample." not in captured.out
 
 
-def test_query_error_paths_emit_audit_log_red_metrics_and_scrub_tokens(
+def test_query_error_path_emits_audit_log_and_increments_red_error_counter(
     telemetry_client: TestClient,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Verify failed queries emit scrubbed JSON audit logs and record RED error metrics."""
+    """Verify failed queries emit scrubbed audit logs and increment error counters."""
     from src.domain.exceptions import AuthenticationError
 
-    class _ErrorValidator(TokenValidatorPort):
+    class ErrorValidator(TokenValidatorPort):
         def validate_token(self, token: str) -> CallerContext:
+            _ = token
             raise AuthenticationError("Rejected token")
 
-    failing_orchestrator = QueryOrchestrator(
-        token_validator=_ErrorValidator(),
+    app.dependency_overrides[get_orchestrator] = lambda: QueryOrchestrator(
+        token_validator=ErrorValidator(),
         retriever=DummyRetriever(),
         generator=DummyGenerator(),
     )
-    app.dependency_overrides[get_orchestrator] = lambda: failing_orchestrator
+    before_errors = _counter_total("api.query.errors")
+    before_requests = _counter_total("api.query.requests")
 
     response = telemetry_client.post(
         "/query",
@@ -165,33 +197,29 @@ def test_query_error_paths_emit_audit_log_red_metrics_and_scrub_tokens(
     assert len(audit_record["span_id"]) == 16
     assert "secret-bad-token-999" not in captured.out
 
-    manager = app.state.telemetry_manager
-    metrics_data = manager.metric_reader.get_metrics_data()
-    assert metrics_data is not None
-    metric_names = {
-        metric.name
-        for resource_metric in metrics_data.resource_metrics
-        for scope_metric in resource_metric.scope_metrics
-        for metric in scope_metric.metrics
-    }
-    assert {"api.query.requests", "api.query.errors", "api.query.duration_ms"}.issubset(
-        metric_names
-    )
+    after_errors = _counter_total("api.query.errors")
+    after_requests = _counter_total("api.query.requests")
+    assert after_errors >= before_errors + 1.0
+    assert after_requests >= before_requests + 1.0
 
 
 def test_query_error_span_scrubs_credentials_from_exception_events(
     telemetry_client: TestClient,
 ) -> None:
-    """Verify upstream exception events recorded on OTel spans scrub sensitive credentials."""
+    """Verify OTel exception events redact sensitive credentials."""
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
     from src.domain.exceptions import GenerationProviderError
 
-    class _LeakyErrorGenerator(GenerationPort):
+    class LeakyErrorGenerator(GenerationPort):
         def generate(
-            self, query: str, context: list[RetrievedChunk], user_id: str
+            self,
+            query: str,
+            context: list[RetrievedChunk],
+            user_id: str,
         ) -> GenerationResult:
+            _ = (query, context, user_id)
             raise GenerationProviderError(
                 "Upstream failed with api_key=super-secret-gemini-key and Bearer tok12345"
             )
@@ -200,13 +228,11 @@ def test_query_error_span_scrubs_credentials_from_exception_events(
     manager = app.state.telemetry_manager
     manager.tracer_provider.add_span_processor(SimpleSpanProcessor(exporter))
 
-    leaky_orchestrator = QueryOrchestrator(
+    app.dependency_overrides[get_orchestrator] = lambda: QueryOrchestrator(
         token_validator=DummyValidator(),
         retriever=DummyRetriever(),
-        generator=_LeakyErrorGenerator(),
+        generator=LeakyErrorGenerator(),
     )
-    app.dependency_overrides[get_orchestrator] = lambda: leaky_orchestrator
-
     response = telemetry_client.post(
         "/query",
         headers={"Authorization": "Bearer valid-token"},
