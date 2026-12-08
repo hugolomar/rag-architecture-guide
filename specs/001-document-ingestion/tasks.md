@@ -6,7 +6,7 @@ description: "Task list for Governed Document Ingestion Pipeline implementation"
 
 **Input**: Design documents from `/specs/001-document-ingestion/`
 **Prerequisites**: [plan.md](plan.md), [spec.md](spec.md), [research.md](research.md), [data-model.md](data-model.md), [contracts/](contracts/)
-**Constitution Compliance**: Enforces Constitution v2.0.0 (Articles 1-16), including hexagonal architecture, composition roots, test-first development, zero-trust trimming, dual-vector indexing, zero telemetry loss, and container packaging.
+**Constitution Compliance**: Enforces Constitution v2.1.1 (Articles 1-16), including hexagonal architecture, composition roots, test-first development, zero-trust trimming, dual-vector indexing, zero telemetry loss, and container packaging.
 
 ## Format: `[ID] [P?] [Story] Description`
 
@@ -63,7 +63,7 @@ description: "Task list for Governed Document Ingestion Pipeline implementation"
 
 ## Phase 4: User Story 2 - Structure-Preserving Chunking & Dual-Representation Indexing (Priority: P1)
 
-**Goal**: Chunk Markdown content preserving tables intact (repeating headers on oversized row splits), attach inherited governance metadata (`doc_id`, `allowed_groups`, `status`) to all chunks, generate dual representations (dense ONNX embeddings + sparse BM25 token weights), and upsert points to Qdrant collection `governed_docs`.
+**Goal**: Chunk Markdown content preserving tables intact (repeating headers on oversized row splits), attach inherited governance metadata (`doc_id`, `allowed_groups`, `status`) to all chunks, generate dual representations (dense ONNX embeddings + sparse BM25 token weights), and upsert points to Qdrant collection `governed_documents`.
 
 **Independent Test**: Run chunker and indexing engine against Markdown documents containing complex tables and technical flags; verify table rows preserve header context, chunks inherit parent governance metadata, and both dense and sparse vectors are stored with payloads in Qdrant.
 
@@ -71,14 +71,14 @@ description: "Task list for Governed Document Ingestion Pipeline implementation"
 
 - [X] T015 [P] [US2] Create unit tests for table-preserving chunking in `tests/unit/test_table_chunker.py` verifying strategy contract conformance, intact table preservation, oversized table splitting with repeated headers, fenced code block pipe protection, pure prose sequential reading order, and empty/whitespace document handling
 - [X] T016 [P] [US2] Create integration tests for FastEmbed adapter in `tests/integration/test_fastembed_adapter.py` using module-scoped embedder fixture, verifying dense vector generation, sparse BM25 indices/values, dimension consistency, and `vectorize_chunks` GovernedChunk enrichment
-- [X] T017 [P] [US2] Create integration tests for Qdrant storage adapter in `tests/integration/test_qdrant_writer.py` using embedded in-memory Qdrant (`:memory:`) verifying port conformance, collection initialization idempotency, dual-vector upsert, and payload retrieval by `allowed_groups` and `status`
+- [X] T017 [P] [US2] Create integration tests for Qdrant storage adapter in `tests/integration/test_qdrant_writer.py` using real Qdrant via Testcontainers (`QdrantContainer`) verifying port conformance, collection initialization idempotency, dual-vector upsert, and payload retrieval by `allowed_groups` and `status`
 
 ### Implementation for User Story 2
 
 - [X] T018 [P] [US2] Implement `GovernedChunk` and `VectorizedChunk` models in `src/domain/models.py` per `data-model.md`
 - [X] T019 [US2] Implement strategy contract `DocumentChunker` and default `TablePreservingChunker` in `src/ingestion/chunker.py` identifying Markdown table blocks (`| ... |`), preserving tables intact within token budgets, splitting oversized tables across rows with repeated headers, segmenting standard prose across paragraph boundaries, and assigning inherited governance metadata to each `GovernedChunk` (depends on T018)
-- [X] T020 [US2] Implement `FastEmbedAdapter` inheriting from `EmbedderPort` in `src/adapters/embeddings/fastembed_adapter.py` using `fastembed` TextEmbedding (`BAAI/bge-large-en-v1.5`, 1024 dims) and SparseTextEmbedding (`Qdrant/bm25`) to produce `VectorizedChunk` instances (depends on T005, T018)
-- [X] T021 [US2] Implement `QdrantStorageAdapter` inheriting from `ChunkStorageWriterPort` in `src/adapters/storage/qdrant_adapter.py` creating the collection per `contracts/qdrant-collection.json` with named vectors (`dense` 1024 Cosine, `sparse` idf) and payload keyword indexes (`doc_id`, `allowed_groups`, `status`, `department`, `classification`), and batch upserting points with governance payloads (depends on T005, T018)
+- [X] T020 [US2] Implement `FastEmbedAdapter` inheriting from `EmbedderPort` in `src/adapters/embeddings/fastembed_adapter.py` using `fastembed` TextEmbedding with a configurable BGE model and SparseTextEmbedding (`Qdrant/bm25`) to produce `VectorizedChunk` instances, exposing the resolved vector dimension through the port rather than a literal (depends on T005, T018)
+- [X] T021 [US2] Implement `QdrantStorageAdapter` inheriting from `ChunkStorageWriterPort` in `src/adapters/storage/qdrant_adapter.py` creating the collection per `contracts/qdrant-collection.json` with named vectors (`dense` sized from the injected embedder dimension with Cosine distance, `sparse` idf) and payload keyword indexes (`doc_id`, `allowed_groups`, `status`, `department`, `classification`), and batch upserting points with governance payloads (depends on T005, T018)
 - [X] T022 [US2] Integrate parsing, pluggable chunking (`DocumentChunker`), embedding, and storage indexing via dependency injection in `src/ingestion/pipeline.py` to process active canonical documents into Qdrant (depends on T014, T019, T020, T021)
 
 **Checkpoint**: User Stories 1 and 2 complete and independently testable. Run `uv run pytest tests/unit/test_table_chunker.py tests/integration/test_fastembed_adapter.py tests/integration/test_qdrant_writer.py`.

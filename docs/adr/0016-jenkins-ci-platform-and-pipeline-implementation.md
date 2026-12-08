@@ -31,7 +31,7 @@ Stage execution is fail-fast: each stage runs only if the previous stage succeed
   - structural checks for ports, models, and dependency direction (`lint-imports`), once the code they govern exists,
   - SAST scan (`bandit`) on the project source,
   - dependency vulnerability scan (`pip-audit`) against known CVEs,
-  - SonarQube scanner and quality gate (ADR 0018).
+  - SonarQube scanner and quality gate (Section 4).
   - This stage does not run `val_set`, `dev_set`, or the protected suite, and it does not receive provider keys. A failure stops the pipeline before stage B.
 - **Stage B: PR validation gate**
   - trigger: pull request pipeline,

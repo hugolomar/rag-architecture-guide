@@ -34,6 +34,14 @@ class InMemoryEmbedder(EmbedderPort):
     """Deterministic in-memory embedding adapter double for unit tests."""
 
     @property
+    def dense_model_name(self) -> str:
+        return "in-memory-dense"
+
+    @property
+    def sparse_model_name(self) -> str:
+        return "in-memory-sparse"
+
+    @property
     def dimension(self) -> int:
         return 128
 
@@ -126,7 +134,7 @@ def test_pipeline_orchestrator_success_path(tmp_path: Path) -> None:
     config = IngestionConfig(
         RAG_DATA_DIR=raw_dir,
         RAG_MANIFEST_PATH=manifest_path,
-        QDRANT_COLLECTION_NAME="test_governed_collection",
+        QDRANT_COLLECTION="test_governed_collection",
         LOG_LEVEL="DEBUG",
     )
 
@@ -182,7 +190,7 @@ def test_pipeline_orchestrator_default_telemetry_instantiation(tmp_path: Path) -
     config = IngestionConfig(
         RAG_DATA_DIR=raw_dir,
         RAG_MANIFEST_PATH=manifest_path,
-        QDRANT_COLLECTION_NAME="default_telemetry_collection",
+        QDRANT_COLLECTION="default_telemetry_collection",
     )
 
     embedder = InMemoryEmbedder()

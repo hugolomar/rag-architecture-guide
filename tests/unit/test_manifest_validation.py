@@ -185,3 +185,37 @@ def test_load_manifest_fail_loud_on_missing_referenced_file(tmp_path: Path) -> N
 
     with pytest.raises(FileNotFoundError, match="references file not present on disk"):
         load_and_validate_manifest(manifest_file, raw_dir)
+
+
+@pytest.mark.parametrize(
+    ("bad_path", "expected_msg"),
+    [
+        ("../outside.md", "resolves outside data/raw"),
+        ("/etc/passwd", "uses an absolute path outside data/raw"),
+    ],
+)
+def test_load_manifest_rejects_path_traversal_and_absolute_paths(
+    tmp_path: Path,
+    bad_path: str,
+    expected_msg: str,
+) -> None:
+    """Verify filesystem loader rejects relative_path values escaping raw_dir."""
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir()
+    (tmp_path / "outside.md").write_text("# Secret", encoding="utf-8")
+
+    manifest_data = [
+        {
+            "doc_id": "DOC-SEC-001",
+            "relative_path": bad_path,
+            "department": "Security",
+            "allowed_groups": ["security-oncall"],
+            "classification": "restricted",
+            "status": "current",
+        }
+    ]
+    manifest_file = tmp_path / "manifest.json"
+    manifest_file.write_text(json.dumps(manifest_data), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=expected_msg):
+        load_and_validate_manifest(manifest_file, raw_dir)

@@ -33,7 +33,7 @@ The operator runs one command. If Compose can express every step, that command i
 
 Configuration comes from the environment. Credentials, tokens, and keys are not written into Dockerfiles or into tracked Compose files.
 
-An image this project builds uses a multi-stage Dockerfile. The build stage installs the Python environment with `uv sync` from `uv.lock` (ADR 0002). The runtime stage copies that environment and starts it with the environment's Python, not with `uv run`. Install-only tools, including `uv` and any compiler, stay in the build stage. The embedding model is copied into the runtime stage, because the API and ingestion need it while they run. Both stages use the same Python series. Upstream images are consumed as published. This project does not rebuild them.
+An image this project builds uses a multi-stage Dockerfile. The build stage installs the Python environment with `uv sync` from `uv.lock` (ADR 0002). The runtime stage copies that environment and starts it with the environment's Python, not with `uv run`. Install-only tools, including `uv` and any compiler, stay in the build stage. The embedding model is copied into the runtime stage, because the API and ingestion need it while they run. Both stages use the same Python series. Upstream infrastructure images are pinned to explicit release tags and consumed unmodified in functionality; lightweight build-time optimization wrappers (such as `docker/Dockerfile.keycloak` running `kc.sh build` so Compose launches `--optimized` without a multi-minute cold `start-dev` augmentation penalty) are permitted when they keep the pinned upstream image untouched.
 
 ### 3) Health and the ingestion job
 

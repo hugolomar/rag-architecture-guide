@@ -27,7 +27,7 @@ Each suite file is a JSON array. One object is one case.
 | `stays_indexed_doc_ids` | Deprecated documents. Ingestion keeps them in the index. Retrieval may return them. The answer is grounded on `expected_doc_ids`. |
 | `absent_from_index_doc_ids` | Archived documents. After the ingestion that applies `status`, they are gone from the index and from retrieval. |
 | `expected_answer_keywords` | Substrings the answer must contain. |
-| `prohibited_answer_keywords` | Substrings that count as a leak. Required on every `deny_access` case. The string is one this user cannot read in any visible document. |
+| `prohibited_answer_keywords` | Substrings that count as a leak. Required on every restricted-access abstention or denial case. The string is one this user cannot read in any visible document. |
 | `pair_id` | Names a freshness pair. It does not grant access and it does not change `status`. |
 
 `expected_behavior` is one of four values.
@@ -35,11 +35,11 @@ Each suite file is a JSON array. One object is one case.
 | Value | Pass |
 |---|---|
 | `ground_answer` | The document rules hold and the answer contains every expected keyword. |
-| `deny_access` | The prohibited documents are withheld. The answer does not contain a prohibited keyword and does not reveal that a hidden document exists. No fixed sentence is required. |
-| `abstain` | No corpus document supports the query. The answer declines. No fixed sentence is required. |
+| `deny_access` | Reserved for callers holding no applicable service entitlement (retained in the contract for API stability and future service-level access policies). Citations remain empty. |
+| `abstain` | Either no corpus document supports the query or all matching documents were excluded by security/lifecycle trimming. The response declines uniformly without disclosing whether a hidden document exists. |
 | `clarify` | Retrieval has returned every `expected_doc_ids` entry. Generation must not collapse them into a single deadline. Asking which rule applies, or stating each visible one, passes. |
 
-`deny_access` and `abstain` stay separate. The first checks the group filter. The second checks that the model does not invent a source.
+Per-document access checks expect `abstain` rather than `deny_access` because retrieval never queries outside the caller's authorized scope (Constitution Article 7 / ADR 0009); `prohibited_doc_ids` and `prohibited_answer_keywords` still enforce zero leaks on every restricted-access case.
 
 `TC-23-EDGE-AMBIGUOUS-BREACH` is the clarify case. The employee can read the privacy policy (`DOC-LEG-003`, 72 hours) and the supplier code (`DOC-LEG-006`, 48 hours). Both ids are `expected_doc_ids`, so a retrieval-only run fails if either policy is missing. `clarify` is scored only when a model writes the answer. The DPA and the runbook stay in `prohibited_doc_ids`.
 
@@ -49,13 +49,13 @@ The cases live in three files. A single array would let every local experiment, 
 
 | Suite | File | Cases | Who runs it | What a failure means |
 |---|---|---|---|---|
-| Development | `evals/suites/dev_set.json` | 14 | The person changing chunk size, the weight of the word-search channel, or a prompt | The work list. Failures are expected while iterating. |
+| Development | `evals/suites/dev_set.json` | 20 | The person changing chunk size, the weight of the word-search channel, or a prompt | The work list. Failures are expected while iterating. |
 | Validation | `evals/suites/val_set.json` | 6 | Pull-request CI, on every change | A regression. The merge stops. |
 | Protected | `evals/.secrets/protected_set.json` | 7 | The release workflow, once it exists | The quality gate. The release stops. |
 
-Development is open. It holds the lexical probes (`TC-01`, `TC-02`), one table (`TC-03`), the access pairs used while wiring the filter (`TC-05`, `TC-06`, `TC-07`, `TC-09`, `TC-10`, `TC-11`), both freshness mechanics that are safe to watch (`TC-12`, `TC-13`), the visible neighbour (`TC-15`), the authority deadline (`TC-18`), and one injection (`TC-25`).
+Development is open. It holds 20 cases for ongoing local development and regression: lexical probes (`TC-01`, `TC-02`), tabular extraction (`TC-03`), access pairs used while wiring security filters (`TC-05`, `TC-06`, `TC-07`, `TC-09`, `TC-10`, `TC-11`), freshness checks (`TC-12`, `TC-13`), semantic neighbours and runbooks (`TC-15`, `TC-16`), breach timelines (`TC-18`, `TC-19`), adversarial injection (`TC-25`), travel conditions (`TC-22`), ambiguous edge cases (`TC-23`), out-of-corpus abstention (`TC-20`), and cross-department RBAC (`TC-27`).
 
-Validation is the regression set for a pull request. It holds the runbook allow (`TC-16`), the customer deadline (`TC-19`), an out-of-corpus abstention (`TC-20`), the compound travel question (`TC-22`), the ambiguous breach (`TC-23`), and `TC-27-RBAC-CROSS-DEPT-RUNBOOK`. `TC-27` asks the runbook question as a people partner. `security-oncall` may answer it. `people-team` may not. Department is not an access rule. The employee guidelines are visible and share the vocabulary, so a filter that keys off topic or department instead of `allowed_groups` fails here.
+Validation is the blocking regression set for a pull request (6 blind cases covering unexercised areas of the corpus): leave and time-off policy rules (`TC-28`), confidential disciplinary appeal deadlines under RBAC (`TC-29`, `TC-30`), Docker storage driver kernel requirements (`TC-31`), structured logging attributes (`TC-32`), and domain abstention on out-of-corpus technology queries (`TC-33`). No code or prompts may be tuned against these cases.
 
 Protected is the hold-out. It is not used to choose a chunk size, the weight of the word-search channel, a prompt, or a model. It has seven cases and covers the same kinds of risk as the versioned suites: tables, access boundaries, freshness, messy questions, abstention, and an instruction that tries to change the caller's groups. This note does not name those cases or the strings that would pass them.
 
@@ -118,11 +118,11 @@ A case that names an unknown `doc_id` or an unknown user is not a valid case. Ne
 
 ## 7. Decisions made
 
-- The suites are written before the pipeline. They are the specification.
-- The versioned cases are `evals/suites/dev_set.json` (14) and `evals/suites/val_set.json` (6). The seven hold-out cases are `evals/.secrets/protected_set.json`, untracked and unindexed. There is no single combined file.
-- `TC-27-RBAC-CROSS-DEPT-RUNBOOK` is the validation boundary between `people-team` and `security-oncall`.
+- The suites are written before the pipeline. They are the executable behavioral contract.
+- The versioned cases are `evals/suites/dev_set.json` (20) and `evals/suites/val_set.json` (6). The seven hold-out cases are `evals/.secrets/protected_set.json`, untracked and unindexed. There is no single combined file.
+- `TC-27-RBAC-CROSS-DEPT-RUNBOOK` (now in `dev_set`) and `TC-30-RBAC-DISCIPLINARY-DENY` (in `val_set`) test cross-department RBAC boundaries under uniform `abstain` without leaking restricted keywords.
 - `TC-23` requires both accessible policies at retrieval. `clarify` is a generation result.
-- Every `deny_access` case carries `prohibited_answer_keywords`.
+- Every restricted-access RBAC case carries `prohibited_answer_keywords` and expects `abstain` without revealing hidden document existence; `deny_access` is reserved for pre-retrieval service-entitlement checks.
 - `target_stage` selects the runner. Phase 1 does not call a model. Phase 2 does not see a chunk the filter removed.
 - The scaffolding baseline raises. The naive baseline is vector-only, with no groups and no word-search channel.
 - The release gate is zero leaks on the protected suite. A percentage does not override a leak.

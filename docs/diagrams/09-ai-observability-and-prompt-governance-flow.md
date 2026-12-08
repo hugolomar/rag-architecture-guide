@@ -18,7 +18,7 @@ sequenceDiagram
   RET-->>API: doc_ids/chunk_ids + ranking metadata
   API->>PROMPT: Resolve prompt version/tag
   PROMPT-->>API: Prompt template metadata
-  API->>GEN: generate_fn(query, context_doc_ids, user_id)
+  API->>GEN: generate(query, evidence, user_id)
   GEN->>LLM: Completion request
   LLM-->>GEN: Completion response + usage
   GEN-->>API: answer + behavior + citations
@@ -28,8 +28,8 @@ sequenceDiagram
   GEN->>LF: Trace generation metadata + latency + token usage
   FB->>LF: Thumbs up/down + optional note
 
-  Note over LF: Denied or trimmed text never reaches the API, so the trace stores doc_id, reason, and stage only.
-  Note over LF: Apply redaction policy for sensitive prompt/response fields.
+  Note over LF: Out-of-scope chunks never leave Qdrant (no lateral probing); traces record opaque user_id, groups, behavior, and authorized/cited doc_ids only.
+  Note over LF: Apply redaction policy for sensitive prompt/response fields (no raw tokens, names, emails, or restricted body text).
 ```
 
 Captured dimensions:

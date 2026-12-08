@@ -7,12 +7,17 @@ with strict exit code handling.
 
 import sys
 
+from qdrant_client import QdrantClient
+
 from src.adapters.embeddings.fastembed_adapter import FastEmbedAdapter
 from src.adapters.storage.qdrant_adapter import QdrantStorageAdapter
 from src.adapters.telemetry.otel_emitter import TelemetryManager
+from src.domain.exceptions import UpstreamProviderError
 from src.ingestion.chunker import TablePreservingChunker
 from src.ingestion.config import IngestionConfig
 from src.ingestion.pipeline import run_ingestion_pipeline
+
+QDRANT_WRITE_TIMEOUT_SECONDS = 120
 
 
 def main() -> int:
@@ -32,12 +37,21 @@ def main() -> int:
         # The core orchestrator (src.ingestion.pipeline) requires zero modifications.
         embedder = FastEmbedAdapter(
             dense_model_name=config.dense_model_name,
+            sparse_model_name=config.sparse_model_name,
             batch_size=config.embedding_batch_size,
+            cache_dir=config.fastembed_cache_path,
+            threads=config.embedding_threads,
         )
-        storage = QdrantStorageAdapter(
+        qdrant_client = QdrantClient(
             host=config.qdrant_host,
             port=config.qdrant_port,
+            timeout=QDRANT_WRITE_TIMEOUT_SECONDS,
+        )
+        storage = QdrantStorageAdapter(
+            client=qdrant_client,
             vector_size=embedder.dimension,
+            dense_model_name=embedder.dense_model_name,
+            sparse_model_name=embedder.sparse_model_name,
         )
         chunker = TablePreservingChunker()
 
@@ -49,6 +63,10 @@ def main() -> int:
             telemetry=telemetry,
         )
         exit_code = 0
+    except (ConnectionError, UpstreamProviderError) as exc:
+        # Vector store connection / parity / operation failure (Exit Code 3)
+        telemetry.log("ERROR", f"Vector store storage failure: {exc}", stage="storage")
+        exit_code = 3
     except ValueError as exc:
         # Schema / manifest validation failure (Exit Code 1)
         telemetry.log("ERROR", f"Manifest schema validation failure: {exc}", stage="manifest")
@@ -57,10 +75,6 @@ def main() -> int:
         # Corpus file mismatch / missing file (Exit Code 2)
         telemetry.log("ERROR", f"Corpus file mismatch or missing file: {exc}", stage="parse")
         exit_code = 2
-    except ConnectionError as exc:
-        # Vector store connection / operation failure (Exit Code 3)
-        telemetry.log("ERROR", f"Vector store storage failure: {exc}", stage="storage")
-        exit_code = 3
     except Exception as exc:
         # Generic failure
         telemetry.log("ERROR", f"Unexpected batch ingestion failure: {exc}", stage="general")

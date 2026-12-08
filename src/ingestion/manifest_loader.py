@@ -39,11 +39,23 @@ def load_and_validate_manifest(
 
     active_records, archived_records = validate_and_partition_manifest(content)
 
+    resolved_raw_dir = raw_dir.resolve()
     for record in (*active_records, *archived_records):
-        target_file = raw_dir / record.relative_path
+        rel_path = Path(record.relative_path)
+        if rel_path.is_absolute():
+            raise ValueError(
+                f"Document '{record.doc_id}' uses an absolute path outside data/raw: "
+                f"{record.relative_path}"
+            )
+        target_file = (resolved_raw_dir / rel_path).resolve()
+        if not target_file.is_relative_to(resolved_raw_dir):
+            raise ValueError(
+                f"Document '{record.doc_id}' resolves outside data/raw: {record.relative_path}"
+            )
         if not target_file.is_file():
             raise FileNotFoundError(
-                f"Document '{record.doc_id}' references file not present on disk: {target_file}"
+                f"Document '{record.doc_id}' references file not present on disk: "
+                f"{raw_dir / rel_path}"
             )
 
     return active_records, archived_records

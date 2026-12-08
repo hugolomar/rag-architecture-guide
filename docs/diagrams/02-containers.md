@@ -24,7 +24,8 @@ graph TD
   LLM["LLM provider<br/>Initial: Gemini Flash via AI Studio"]
 
   Employee -- "Asks a question and receives an answer" --> API
-  Harness -- "Calls retrieve_fn and generate_fn" --> API
+  Harness -- "Exercises RetrievalPort directly (no HTTP)" --> Qdrant
+  Harness -. "Exercises GenerationPort (Mock / LLM)" .-> LLM
   API -- "Validates bearer token and resolves groups" --> IdP
   API -- "Queries within the caller's groups" --> Qdrant
   API -- "Calls LiteLLM and sends surviving evidence" --> LLM

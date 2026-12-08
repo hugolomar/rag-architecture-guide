@@ -3,17 +3,22 @@ name = "rag-architecture-guide"
 version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
+    "fastapi>=0.115",
     "fastembed>=0.4",
+    "litellm>=1.50",
     "opentelemetry-api>=1.28",
     "opentelemetry-sdk>=1.28",
     "pydantic>=2.0",
     "pydantic-settings>=2.0",
+    "pyjwt[crypto]>=2.9",
     "python-frontmatter>=1.1",
     "qdrant-client>=1.12",
+    "uvicorn[standard]>=0.32",
 ]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28",
     "import-linter>=2.15",
     "mypy>=1.13.0",
     "pytest>=9.1.1",
@@ -33,7 +38,11 @@ select = [
     "I",     # isort
     "UP",    # pyupgrade (modern Python 3.14 idioms)
     "B",     # flake8-bugbear (common bug patterns)
+    "C4",    # flake8-comprehensions (clean list/set/dict comprehensions)
+    "PTH",   # flake8-use-pathlib (prefer pathlib.Path over os.path/open)
     "S101",  # flake8-bandit (prohibits assert in runtime)
+    "S110",  # flake8-bandit (prohibits silent try-except-pass)
+    "S112",  # flake8-bandit (prohibits silent try-except-continue)
     "T20",   # flake8-print (prohibits print in production code)
     "PT009", # flake8-pytest-style (prohibits unittest assertions in tests)
     "PT011", # flake8-pytest-style (prohibits broad pytest.raises without match)
@@ -43,20 +52,24 @@ ignore = [
     "B905",  # zip() strict parameter
 ]
 
+[tool.ruff.lint.flake8-pytest-style]
+raises-extend-require-match-for = ["AssertionError", "RuntimeError"]
+
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101", "T201"]
 "evals/*" = ["S101", "T201"]
 
 [tool.mypy]
 python_version = "3.14"
-files = ["src", "tests"]
+files = ["src", "tests", "evals"]
+strict = true
 disallow_any_generics = true
 disallow_untyped_defs = true
 warn_return_any = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["fastembed.*", "frontmatter.*"]
+module = ["fastembed.*", "frontmatter.*", "yaml.*", "testcontainers.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
@@ -71,10 +84,10 @@ markers = [
     # --- 1. Software Testing Pyramid (Uso obligatorio en tests/) ---
     "unit: Unit tests tier (in-memory, pure domain models, isolated parsers)",
     "contract: Contract verification tests tier (schema and structural invariants)",
-    "integration: Integration tests tier (adapters, in-memory databases, and I/O)",
+    "integration: Integration tests tier (adapters, real infrastructure via testcontainers, and I/O)",
 
     # --- 2. RAG Quality Gates & Evaluation Suites (evals/) ---
-    "dev: Development suite tests (14 cases)",
+    "dev: Development suite tests (20 cases)",
     "validation: Pull-request CI regression suite tests (6 cases)",
     "release_gate: Protected hold-out suite for release gating (7 cases)",
 

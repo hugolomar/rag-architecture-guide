@@ -1,7 +1,6 @@
 ---
 description: Mandatory standards for authoring, structuring, and maintaining pytest test suites across unit, contract, and integration tiers
-globs: ["tests/**/*", "**/test_*.py"]
-alwaysApply: false
+globs: tests/**
 ---
 
 # Testing Standards and Suite Quality Invariants
@@ -16,6 +15,7 @@ All test code in this repository must strictly adhere to these standards to ensu
 - Tests must strictly live in their corresponding directory (`tests/unit/`, `tests/contract/`, `tests/integration/`).
 - The three test pyramid tiers (`unit`, `contract`, `integration`) are strictly reserved for test code under `tests/`. Evaluation suite markers (`dev`, `validation`, `release_gate`, and behavioral category markers like `hybrid_search`, `security_rbac`) belong strictly to the dynamic RAG evaluation harness in `evals/` and must never be applied as module test tiers in `tests/`.
 - Any custom pytest marker must be declared in `pyproject.toml` under `[tool.pytest.ini_options] markers`.
+- **Integration Tier Invariant**: The integration tier (`tests/integration/`) exercises real external infrastructure dependencies (such as Qdrant or Keycloak via Testcontainers / real network sockets), never mocks or in-memory database shortcuts (Article 11).
 
 ## 2. Visual Section Headers
 - Organize tests logically into visually distinct sections using 42-character comment dividers:
@@ -65,4 +65,18 @@ All test code in this repository must strictly adhere to these standards to ensu
 - Application workflow orchestrators and CLI entrypoints must be verified at the unit tier using pure in-memory test doubles that nominally inherit from domain port contracts (e.g., `EmbedderPort`, `ChunkStorageWriterPort`).
 - This ensures 100% deterministic coverage of orchestration logic, lifecycle state transitions, and OpenTelemetry instrumentation in microsecond unit runs, completely decoupled from external network access, storage services, or heavy machine learning weights.
 
+## 10. Boundary Negative Tests & Mock Discipline
+When authoring or reviewing tests across unit, contract, and integration boundaries:
+- **Mandatory Failure-Mode Matrix**: Every external boundary (IdP token claims, vector DB payloads, LLM responses, HTTP delivery) must cover negative cases beyond the happy path:
+  - Partially malformed or unexpected external payloads (e.g., `None` chunk text, non-catalog IdP groups, empty entitlement lists).
+  - Concurrent access to lazily initialized or cached singletons when adapters run under thread pools.
+  - Full error-path guarantees (`401`, `500`, `502`, `504`), verifying both the governed response payload and that audit/RED telemetry still emit while prohibited downstream calls (such as retrieval after `deny_access`) are skipped.
+- **No Production Fallbacks for Test Mocks**: Never weaken production code with `except Exception` or synthetic fallback defaults so that unconfigured `MagicMock` objects pass unit tests; configure explicit parameters or stub return values inside the test instead.
 
+## 11. HTTP Contract vs Integration Classification
+- **TestClient with Stubs Is Not Integration**: Tests that use `fastapi.testclient.TestClient` with dependency overrides, stub ports, or in-memory doubles must be classified as `unit` or `contract`, not `integration`.
+- **Integration Means Real Infrastructure**: `tests/integration/` is reserved for real external runtime dependencies (e.g., Qdrant/Keycloak containers, real sockets, or real remote clients).
+
+## 12. Stub Behavior Determinism and Metric Assertions
+- **No Query-Keyword Gating in Generic Stubs**: Retrievers/generators used as generic doubles for HTTP contract tests must not branch on hardcoded query keywords (e.g., `if "deployment" in query`), unless the test explicitly validates query parsing logic.
+- **Metrics Must Assert Deltas**: Metric tests must validate a counter/histogram data-point change after the triggering action, not only that metric names exist in the provider.

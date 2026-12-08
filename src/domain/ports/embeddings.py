@@ -19,6 +19,32 @@ class EmbedderPort(ABC):
 
     @property
     @abstractmethod
+    def dense_model_name(self) -> str:
+        """Identifier of the active dense semantic embedding model.
+
+        Returns:
+            Canonical model identifier (e.g., ``BAAI/bge-small-en-v1.5``).
+
+        Raises:
+            NotImplementedError: If not implemented by the adapter.
+        """
+        raise NotImplementedError
+
+    @property
+    @abstractmethod
+    def sparse_model_name(self) -> str:
+        """Identifier of the active sparse lexical embedding model.
+
+        Returns:
+            Canonical model identifier (e.g., ``Qdrant/bm25``).
+
+        Raises:
+            NotImplementedError: If not implemented by the adapter.
+        """
+        raise NotImplementedError
+
+    @property
+    @abstractmethod
     def dimension(self) -> int:
         """Dimensionality of dense vectors produced by this embedder.
 

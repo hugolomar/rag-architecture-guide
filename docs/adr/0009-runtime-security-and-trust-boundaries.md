@@ -19,6 +19,12 @@ Adopt a zero-trust runtime posture with deterministic pre-inference controls.
 - **Pre-inference security trimming is mandatory.** Only documents whose `allowed_groups` intersect
   caller groups can become model context. `department` and `classification` are attributes, not
   access grants.
+- **No out-of-scope retrieval or existence probing.** `RetrievalPort` executes strictly within the
+  caller's authorized group intersection. Unfiltered, widened-group, or count-only queries to
+  differentiate unauthorized matches (`deny_access`) from out-of-corpus misses (`abstain`) are
+  prohibited; empty post-trimming outcomes resolve uniformly to `abstain`, while `deny_access` is
+  reserved for pre-retrieval service-entitlement checks (retained in the contract for API stability
+  and future service-level access policies).
 - **Identity context is system-resolved.** Runtime caller groups come from the token `groups` claim
   (ADR 0010). Deterministic suites still resolve them from `user_id` via the identity fixture.
   Request text and retrieved content do not change caller groups.
@@ -61,6 +67,12 @@ Adopt a zero-trust runtime posture with deterministic pre-inference controls.
 4. **Inline secrets in repo/config files**
    - Pros: setup convenience.
    - Cons: high leakage risk and poor operational hygiene.
+   - Rejected.
+
+5. **Unfiltered or count-only authorization probe for per-document denial**
+   - Pros: distinguishes corpus absence (`abstain`) from unauthorized matches (`deny_access`).
+   - Cons: creates a lateral existence-disclosure oracle across restricted documents and breaks the
+     zero-trust contract of `RetrievalPort`.
    - Rejected.
 
 ## Consequences

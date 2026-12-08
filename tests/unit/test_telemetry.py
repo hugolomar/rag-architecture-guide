@@ -35,9 +35,9 @@ def test_json_log_formatter_produces_structured_json() -> None:
         args=(),
         exc_info=None,
     )
-    record.stage = "manifest"  # type: ignore[attr-defined]
-    record.doc_count = 36  # type: ignore[attr-defined]
-    record.chunks_indexed = 120  # type: ignore[attr-defined]
+    record.stage = "manifest"
+    record.doc_count = 36
+    record.chunks_indexed = 120
 
     formatted_str = formatter.format(record)
     data = json.loads(formatted_str)
@@ -162,3 +162,96 @@ def test_telemetry_manager_flush_and_shutdown_lifecycle() -> None:
 
     # Must complete cleanly without raising exceptions
     mgr.flush_and_shutdown()
+
+
+def test_telemetry_manager_records_query_red_metrics() -> None:
+    """Verify TelemetryManager records API request, error, and latency RED metrics."""
+    mgr = TelemetryManager(
+        service_name="rag-query-api-test",
+        otlp_endpoint="http://localhost:4317",
+    )
+    assert mgr.otlp_endpoint == "http://localhost:4317"
+
+    mgr.record_query_metrics(
+        status_code=200,
+        behavior="ground_answer",
+        error_code=None,
+        latency_ms=12.5,
+    )
+    mgr.record_query_metrics(
+        status_code=401,
+        behavior=None,
+        error_code="authentication_error",
+        latency_ms=1.2,
+    )
+
+    metrics_data = mgr.metric_reader.get_metrics_data()
+    assert metrics_data is not None
+    metric_names = {
+        metric.name
+        for resource_metric in metrics_data.resource_metrics
+        for scope_metric in resource_metric.scope_metrics
+        for metric in scope_metric.metrics
+    }
+    assert {
+        "api.query.requests",
+        "api.query.errors",
+        "api.query.duration_ms",
+    }.issubset(metric_names)
+    mgr.flush_and_shutdown()
+
+
+def test_telemetry_manager_log_audit_includes_status_and_error_code(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify log_audit records structured error status and error_code when a query fails."""
+    mgr = TelemetryManager(service_name="rag-query-api-test")
+    mgr.log_audit(
+        trace_id="0" * 32,
+        span_id="0" * 16,
+        request_id="req-err-1",
+        user_id=None,
+        groups=None,
+        behavior=None,
+        status_code=401,
+        error_code="authentication_error",
+        latency_ms=1.5,
+        level="WARNING",
+    )
+
+    captured = capsys.readouterr()
+    record = json.loads(captured.out.strip().splitlines()[-1])
+    assert record["level"] == "WARNING"
+    assert record["stage"] == "query.audit"
+    assert record["status_code"] == 401
+    assert record["error_code"] == "authentication_error"
+    assert record["request_id"] == "req-err-1"
+    mgr.flush_and_shutdown()
+
+
+def test_build_otlp_processors_warns_when_otlp_exporter_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify OTLP initialization failures emit a warning rather than failing silently."""
+    import importlib
+    from types import SimpleNamespace
+
+    from src.adapters.telemetry.otel_emitter import _build_otlp_processors
+
+    def _boom(**kwargs: object) -> object:
+        raise ValueError("invalid OTLP endpoint")
+
+    def _fake_import(name: str) -> object:
+        if "trace_exporter" in name:
+            return SimpleNamespace(OTLPSpanExporter=_boom)
+        raise ImportError("missing optional metric exporter")
+
+    monkeypatch.setattr(importlib, "import_module", _fake_import)
+
+    span_proc, metric_reader = _build_otlp_processors("http://bad-endpoint:4317")
+    captured = capsys.readouterr()
+
+    assert span_proc is None
+    assert metric_reader is None
+    assert "Warning:" in captured.err

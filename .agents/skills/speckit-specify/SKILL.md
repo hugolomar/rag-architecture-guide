@@ -169,6 +169,14 @@ Given that feature description, do this:
       - [ ] Scope is clearly bounded
       - [ ] Dependencies and assumptions identified
 
+      ## Governance Consistency
+
+      - [ ] Every declared outcome, state, or behavior has a deterministic resolution rule with an explicit precedence order
+      - [ ] Every taxonomy term used exists in the established closed catalogs
+      - [ ] No requirement contradicts an invariant already settled by the constitution, an accepted ADR, or a prior feature specification
+      - [ ] Every stated threshold is either given a concrete definition or explicitly declared absent, with rationale
+      - [ ] Requirements constraining refusal or error wording specify what the caller must not be able to infer
+
       ## Feature Readiness
 
       - [ ] All functional requirements have clear acceptance criteria

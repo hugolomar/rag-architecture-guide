@@ -36,6 +36,16 @@ Use **Qdrant** as the retrieval storage engine.
   returned to orchestration.
 - Keep retrieval behind the domain retrieval port (ADR 0003 and ADR 0004), so orchestration and
   evaluation harness depend on port contracts, not Qdrant client types.
+- **Expose ordinal RRF scores across `RetrievalPort` for relative ordering only.**
+  `RetrievedChunk` carries the fused Reciprocal Rank Fusion (RRF) score across the port boundary
+  strictly for relative ordering (`current` ahead of `deprecated`, ADR 0007 / FR-014). Because
+  RRF scores are ordinal ranks rather than calibrated probabilities and frequently tie across
+  unrelated documents (e.g., dense rank 1 vs sparse rank 1 both scoring `0.5`), neither absolute
+  abstention thresholds nor score-proximity `clarify` triggers may be applied against them.
+- **Record and verify embedding model identity per collection.** Collections must record the
+  configured dense and sparse embedding model identities alongside vector dimensionality so
+  ingestion and query startup can verify parity before querying and fail loudly on mismatch
+  (Constitution Article 10).
 
 ## Rationale
 
@@ -44,6 +54,9 @@ Use **Qdrant** as the retrieval storage engine.
   vector, and governance payload are stored and filtered together.
 - A two-engine design moves synchronization risk to application code and increases leakage/staleness
   risk when ACL or lifecycle changes are not mirrored exactly.
+- RRF fusion scores are meaningful only for ordering candidates within the same query; prohibiting
+  both absolute cut-offs and score-proximity ambiguity triggers avoids brittle abstention and false
+  clarification responses on RRF rank ties.
 
 ## Alternatives Considered
 
@@ -80,5 +93,6 @@ Use **Qdrant** as the retrieval storage engine.
   embedding model, model provider, or reranking strategy.
 - **Boundary note:** the official Qdrant Python client uses REST unless told otherwise, and can
   switch to gRPC.
-- **Follow-up:** implement a Qdrant retrieval adapter behind the domain retrieval port and keep the
-  harness-facing retrieval signature stable (`retrieve_fn(query, user_id, top_k=3)`).
+- **Follow-up:** `QdrantRetrievalAdapter` implements `RetrievalPort` behind the domain boundary;
+  `QdrantStorageAdapter` persists dense/sparse model identity metadata on collection creation, and
+  `QdrantRetrievalAdapter` / API startup verify parity before querying against Qdrant (`v1.20.2`+).

@@ -1,6 +1,11 @@
 # Working notes. They stay on this machine.
 docs/local/
 
+# Local environment files with secrets stay out of git (.env.example is tracked).
+.env
+.env.*
+!.env.example
+
 # evals/.secrets/ is not listed here. Its own .gitignore keeps the directory
 # in the tree and ignores protected_set.json.
 

@@ -2,23 +2,45 @@ name: rag-pipeline
 
 services:
   qdrant:
-    image: qdrant/qdrant:latest
+    image: qdrant/qdrant:v1.20.2
     container_name: rag-qdrant
     restart: unless-stopped
+    mem_limit: 1g
     ports:
       - "6333:6333"
       - "6334:6334"
     volumes:
       - qdrant_storage:/qdrant/storage
-    # NOTE: The official qdrant/qdrant minimal image excludes curl and wget to reduce
-    # container attack surface (CVEs). Since Docker Compose executes healthchecks inside
-    # the container, we probe the TCP port via Bash socket redirection instead of HTTP.
     healthcheck:
       test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
       interval: 5s
       timeout: 5s
-      retries: 5
-      start_period: 5s
+      retries: 10
+      start_period: 30s
+
+  keycloak:
+    build:
+      context: .
+      dockerfile: Dockerfile.keycloak
+    image: rag-keycloak:local
+    container_name: rag-keycloak
+    command: start --optimized --http-enabled=true --hostname-strict=false --import-realm
+    restart: unless-stopped
+    mem_limit: 2g
+    ports:
+      - "8080:8080"
+    environment:
+      - KEYCLOAK_ADMIN=${KEYCLOAK_ADMIN:-admin}
+      - KEYCLOAK_ADMIN_PASSWORD=${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD in .env}
+      - KC_HEALTH_ENABLED=true
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import:ro
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/8080' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
 
   ingestion:
     build:
@@ -26,24 +48,58 @@ services:
       dockerfile: docker/Dockerfile.ingestion
     image: rag-ingestion:local
     container_name: rag-ingestion-batch
+    restart: "no"
+    mem_limit: 2g
     depends_on:
       qdrant:
+        condition: service_healthy
+      keycloak:
         condition: service_healthy
     environment:
       - RAG_DATA_DIR=/app/data/raw
       - RAG_MANIFEST_PATH=/app/data/manifest.json
       - QDRANT_HOST=qdrant
       - QDRANT_PORT=6333
-      - QDRANT_COLLECTION_NAME=governed_docs
-      # Lightweight BAAI/bge-small-en-v1.5 (384-dim) for fast local CPU runs (~25s)
-      # Override with DENSE_MODEL_NAME=BAAI/bge-large-en-v1.5 for production
+      - QDRANT_COLLECTION=${QDRANT_COLLECTION:-governed_documents}
       - DENSE_MODEL_NAME=${DENSE_MODEL_NAME:-BAAI/bge-small-en-v1.5}
-      # Batch size 32 bounds CPU RAM < 1.2 GB and prevents cache thrashing
+      - SPARSE_MODEL_NAME=${SPARSE_MODEL_NAME:-Qdrant/bm25}
       - EMBEDDING_BATCH_SIZE=32
+      - EMBEDDING_THREADS=${EMBEDDING_THREADS:-2}
       - LOG_LEVEL=INFO
     volumes:
       - ../data:/app/data:ro
 
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    image: rag-api:local
+    container_name: rag-query-api
+    restart: unless-stopped
+    mem_limit: 2g
+    ports:
+      - "8000:8000"
+    depends_on:
+      qdrant:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      ingestion:
+        condition: service_completed_successfully
+    environment:
+      - QDRANT_HOST=qdrant
+      - QDRANT_PORT=6333
+      - QDRANT_COLLECTION=${QDRANT_COLLECTION:-governed_documents}
+      - DENSE_MODEL_NAME=${DENSE_MODEL_NAME:-BAAI/bge-small-en-v1.5}
+      - SPARSE_MODEL_NAME=${SPARSE_MODEL_NAME:-Qdrant/bm25}
+      - EMBEDDING_THREADS=${EMBEDDING_THREADS:-2}
+      - LLM_MODEL_NAME=${LLM_MODEL_NAME:-gemini/gemini-3.8-flash}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env}
+      - LITELLM_LOCAL_MODEL_COST_MAP=${LITELLM_LOCAL_MODEL_COST_MAP:-true}
+      - OIDC_JWKS_URL=${OIDC_JWKS_URL:-http://keycloak:8080/realms/enterprise/protocol/openid-connect/certs}
+      - OIDC_EXPECTED_ISSUER=${OIDC_EXPECTED_ISSUER:-http://localhost:8080/realms/enterprise}
+      - OIDC_EXPECTED_AUDIENCE=${OIDC_EXPECTED_AUDIENCE:-rag-query-api}
+      - LOG_LEVEL=INFO
+
 volumes:
   qdrant_storage:
-

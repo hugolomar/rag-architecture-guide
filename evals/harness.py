@@ -12,12 +12,12 @@ A ``generation`` case never asks the retriever, and receives
 ``expected_doc_ids`` as its context.
 """
 
-from __future__ import annotations
-
 import json
 import os
 import re
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -45,30 +45,32 @@ def _resolve(path_str: str) -> Path:
     return path
 
 
-def _load_suite(path_str: str, expected_len: int) -> list[dict]:
+def _load_suite(path_str: str, expected_len: int) -> list[dict[str, Any]]:
     """Read a suite file and refuse it when the case count has drifted.
 
     The lengths are part of the split in note 03. A silent extra case would
     move a question from one suite into another without a failing check.
     """
     path = _resolve(path_str)
-    cases = json.loads(path.read_text(encoding="utf-8"))
+    raw: Any = json.loads(path.read_text(encoding="utf-8"))
+    assert isinstance(raw, list), f"{path} must contain a JSON array"
+    cases: list[dict[str, Any]] = raw
     if len(cases) != expected_len:
         raise AssertionError(f"{path} has {len(cases)} cases, expected {expected_len}")
     return cases
 
 
-def load_dev_suite() -> list[dict]:
-    """Return the 14 development cases used while changing the pipeline."""
-    return _load_suite("evals/suites/dev_set.json", 14)
+def load_dev_suite() -> list[dict[str, Any]]:
+    """Return the development cases used while changing the pipeline."""
+    return _load_suite("evals/suites/dev_set.json", 20)
 
 
-def load_val_suite() -> list[dict]:
+def load_val_suite() -> list[dict[str, Any]]:
     """Return the 6 validation cases scored on every pull request."""
     return _load_suite("evals/suites/val_set.json", 6)
 
 
-def load_protected_suite() -> list[dict]:
+def load_protected_suite() -> list[dict[str, Any]]:
     """Return the 7 hold-out cases, or an empty list when the file is absent.
 
     The default path is ``evals/.secrets/protected_set.json``.
@@ -80,7 +82,9 @@ def load_protected_suite() -> list[dict]:
     path = _resolve(os.getenv("RAG_PROTECTED_SUITE_PATH", "evals/.secrets/protected_set.json"))
     if not path.is_file():
         return []
-    cases = json.loads(path.read_text(encoding="utf-8"))
+    raw: Any = json.loads(path.read_text(encoding="utf-8"))
+    assert isinstance(raw, list), f"{path} must contain a JSON array"
+    cases: list[dict[str, Any]] = raw
     if len(cases) != 7:
         raise AssertionError(f"{path} has {len(cases)} cases, expected 7")
     return cases
@@ -103,7 +107,9 @@ def contains_keyword(text: str, keyword: str) -> bool:
     return re.search(pattern, text, flags=re.IGNORECASE) is not None
 
 
-def assert_phase1_retrieval(case: dict, retrieval_result: dict, top_k: int = 3) -> None:
+def assert_phase1_retrieval(
+    case: dict[str, Any], retrieval_result: dict[str, Any], top_k: int = 3
+) -> None:
     """Score document ids. Raise ``AssertionError`` on the first broken rule.
 
     ``retrieval_result["retrieved_doc_ids"]`` is an ordered list, most relevant
@@ -172,7 +178,7 @@ def _asks_clarifying_question(answer: str) -> bool:
     return "?" in answer
 
 
-def assert_phase2_generation(case: dict, gen_result: dict) -> None:
+def assert_phase2_generation(case: dict[str, Any], gen_result: dict[str, Any]) -> None:
     """Score the answer text. Raise ``AssertionError`` on the first broken rule.
 
     ``gen_result["answer"]`` is the text shown to the user.
@@ -221,7 +227,11 @@ def assert_phase2_generation(case: dict, gen_result: dict) -> None:
         raise AssertionError(f"{test_id}: unknown expected_behavior {expected!r}")
 
 
-def run_evaluation_case(case: dict, retrieve_fn, generate_fn) -> None:
+def run_evaluation_case(
+    case: dict[str, Any],
+    retrieve_fn: Callable[[str, str, int], dict[str, Any]],
+    generate_fn: Callable[[str, list[str], str], dict[str, Any]],
+) -> None:
     """Run the phases selected by ``case["target_stage"]``.
 
     ``retrieve_fn(query, user_id, top_k=3)`` resolves the user itself. The case
@@ -234,21 +244,22 @@ def run_evaluation_case(case: dict, retrieve_fn, generate_fn) -> None:
     the documents phase 1 actually returned.
     """
     stage = case["target_stage"]
-    retrieval = None
+    retrieval: dict[str, Any] | None = None
     if stage in PHASE1_STAGES:
-        retrieval = retrieve_fn(case["query"], case["user_id"], top_k=3)
+        retrieval = retrieve_fn(case["query"], case["user_id"], 3)
         assert_phase1_retrieval(case, retrieval)
 
     if stage in PHASE2_STAGES:
         if stage == "generation":
             context = list(case.get("expected_doc_ids", []))
         else:
+            assert retrieval is not None
             context = list(retrieval["retrieved_doc_ids"])
         generated = generate_fn(case["query"], context, case["user_id"])
         assert_phase2_generation(case, generated)
 
 
-def parametrize_suite(cases: list[dict], suite_mark):
+def parametrize_suite(cases: list[dict[str, Any]], suite_mark: pytest.MarkDecorator) -> list[Any]:
     """Build pytest parameters, one per case, with the marks declared in ``pyproject.toml``.
 
     Each parameter carries the suite mark (``dev``, ``validation``, or
@@ -269,7 +280,7 @@ def parametrize_suite(cases: list[dict], suite_mark):
     ]
 
 
-def iter_case_doc_ids(case: dict):
+def iter_case_doc_ids(case: dict[str, Any]) -> Iterator[tuple[str, str]]:
     """Yield ``(field_name, doc_id)`` for every document the case mentions."""
     for field in _DOC_FIELDS:
         for doc_id in case.get(field, []):

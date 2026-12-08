@@ -1,9 +1,10 @@
 {
-  "collection_name": "governed_docs",
+  "collection_name": "governed_documents",
   "vectors": {
     "dense": {
-      "size": 1024,
-      "distance": "Cosine"
+      "size": 384,
+      "distance": "Cosine",
+      "size_source": "Derived from EmbedderPort.dimension, never hardcoded: 384 for BAAI/bge-small-en-v1.5 (default deployment), 1024 for BAAI/bge-large-en-v1.5. The ingestion and query paths must resolve the same model identity against the same collection."
     }
   },
   "sparse_vectors": {

@@ -1,12 +1,15 @@
-"""Integration tests for Qdrant storage adapter.
+"""Integration tests for Qdrant storage adapter against a real Qdrant container.
 
 Verifies collection creation matching contracts/qdrant-collection.json,
-dual vector persistence (named dense and sparse vectors), and payload filtering.
-Uses Qdrant's embedded in-memory engine (:memory:) for fast, native execution.
+dual vector persistence (named dense and sparse vectors), model identity
+metadata enforcement, and payload retrieval via testcontainers.
 """
+
+from collections.abc import Iterator
 
 import pytest
 from qdrant_client import QdrantClient
+from testcontainers.community.qdrant import QdrantContainer
 
 from src.adapters.storage.qdrant_adapter import QdrantStorageAdapter
 from src.domain.enums import Classification, Department, IdPGroup, LifecycleStatus
@@ -16,6 +19,17 @@ from src.domain.ports.storage import ChunkStorageWriterPort
 pytestmark = pytest.mark.integration
 
 VECTOR_SIZE = 1024
+QDRANT_IMAGE = "qdrant/qdrant:v1.20.2"
+
+
+@pytest.fixture(scope="module")
+def qdrant_client() -> Iterator[QdrantClient]:
+    """Provide a real Qdrant client backed by a module-scoped Qdrant testcontainer."""
+    try:
+        with QdrantContainer(image=QDRANT_IMAGE) as container:
+            yield container.get_client()
+    except Exception as exc:
+        pytest.skip(f"Docker/Qdrant testcontainer unavailable in this environment: {exc}")
 
 
 # ==============================================================================
@@ -23,10 +37,14 @@ VECTOR_SIZE = 1024
 # ==============================================================================
 
 
-def test_qdrant_adapter_inherits_from_port() -> None:
+def test_qdrant_adapter_inherits_from_port(qdrant_client: QdrantClient) -> None:
     """Verify that QdrantStorageAdapter strictly satisfies ChunkStorageWriterPort."""
-    client = QdrantClient(":memory:")
-    adapter = QdrantStorageAdapter(client=client, vector_size=VECTOR_SIZE)
+    adapter = QdrantStorageAdapter(
+        client=qdrant_client,
+        vector_size=VECTOR_SIZE,
+        dense_model_name="BAAI/bge-large-en-v1.5",
+        sparse_model_name="Qdrant/bm25",
+    )
     assert isinstance(adapter, ChunkStorageWriterPort)
 
 
@@ -35,16 +53,25 @@ def test_qdrant_adapter_inherits_from_port() -> None:
 # ==============================================================================
 
 
-def test_qdrant_adapter_ensure_collection_and_upsert() -> None:
+def test_qdrant_adapter_ensure_collection_and_upsert(qdrant_client: QdrantClient) -> None:
     """Verify collection initialization, named dual-vector upsert, and payload retrieval."""
-    client = QdrantClient(":memory:")
-    adapter = QdrantStorageAdapter(client=client, vector_size=VECTOR_SIZE)
+    adapter = QdrantStorageAdapter(
+        client=qdrant_client,
+        vector_size=VECTOR_SIZE,
+        dense_model_name="BAAI/bge-large-en-v1.5",
+        sparse_model_name="Qdrant/bm25",
+    )
     collection_name = "test_governed_docs"
 
-    # 1. Initialize collection (calling twice verifies idempotency)
+    # 1. Initialize collection and verify payload indexes exist immediately on first creation
     adapter.ensure_collection(collection_name)
+    initial_info = qdrant_client.get_collection(collection_name)
+    expected_indexed_fields = {"doc_id", "allowed_groups", "status", "department", "classification"}
+    assert expected_indexed_fields.issubset(set(initial_info.payload_schema.keys()))
+
+    # Calling a second time verifies idempotency and parity enforcement
     adapter.ensure_collection(collection_name)
-    collection_info = client.get_collection(collection_name)
+    collection_info = qdrant_client.get_collection(collection_name)
     assert collection_info.config.params.vectors is not None
     assert isinstance(collection_info.config.params.vectors, dict)
     assert "dense" in collection_info.config.params.vectors
@@ -92,7 +119,7 @@ def test_qdrant_adapter_ensure_collection_and_upsert() -> None:
     assert adapter.upsert_chunks(collection_name, []) == 0
 
     # 4. Scroll and verify payload and dual vectors
-    points, _ = client.scroll(
+    points, _ = qdrant_client.scroll(
         collection_name=collection_name, limit=10, with_vectors=True, with_payload=True
     )
     assert len(points) == 2
@@ -129,3 +156,34 @@ def test_qdrant_adapter_ensure_collection_and_upsert() -> None:
     assert hasattr(sparse_vec2, "values")
     assert len(sparse_vec2.indices) == 2
     assert len(sparse_vec2.indices) == len(sparse_vec2.values)
+
+
+def test_qdrant_adapter_records_and_enforces_embedding_model_identity(
+    qdrant_client: QdrantClient,
+) -> None:
+    """Verify collection records model identity metadata and rejects mismatches loudly."""
+    collection_name = "test_model_identity_docs"
+
+    writer_small = QdrantStorageAdapter(
+        client=qdrant_client,
+        vector_size=384,
+        dense_model_name="BAAI/bge-small-en-v1.5",
+        sparse_model_name="Qdrant/bm25",
+    )
+    writer_small.ensure_collection(collection_name)
+
+    info = qdrant_client.get_collection(collection_name)
+    metadata = info.config.metadata or {}
+    assert metadata["dense_model_name"] == "BAAI/bge-small-en-v1.5"
+    assert metadata["sparse_model_name"] == "Qdrant/bm25"
+    assert metadata["dense_dimension"] == 384
+
+    # Same-dimension different model must fail loudly
+    writer_other_model = QdrantStorageAdapter(
+        client=qdrant_client,
+        vector_size=384,
+        dense_model_name="intfloat/e5-small-v2",
+        sparse_model_name="Qdrant/bm25",
+    )
+    with pytest.raises(ValueError, match="model identity mismatch"):
+        writer_other_model.ensure_collection(collection_name)

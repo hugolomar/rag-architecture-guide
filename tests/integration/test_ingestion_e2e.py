@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 import pytest
-from qdrant_client import QdrantClient
+from testcontainers.community.qdrant import QdrantContainer
 
 from src.adapters.embeddings.fastembed_adapter import FastEmbedAdapter
 from src.adapters.storage.qdrant_adapter import QdrantStorageAdapter
@@ -76,11 +76,15 @@ def test_end_to_end_batch_ingestion(tmp_path: Path) -> None:
     config = IngestionConfig(
         RAG_DATA_DIR=raw_dir,
         RAG_MANIFEST_PATH=manifest_path,
-        QDRANT_COLLECTION_NAME="e2e_governed_docs",
+        QDRANT_COLLECTION="e2e_governed_docs",
     )
 
-    client = QdrantClient(":memory:")
-    embedder = FastEmbedAdapter()
+    embedder = FastEmbedAdapter(
+        dense_model_name=config.dense_model_name,
+        sparse_model_name=config.sparse_model_name,
+        batch_size=config.embedding_batch_size,
+        cache_dir=config.fastembed_cache_path,
+    )
     try:
         # Eagerly probe models to detect missing local weights in offline/sandboxed environments
         _ = embedder.dense_model
@@ -91,45 +95,62 @@ def test_end_to_end_batch_ingestion(tmp_path: Path) -> None:
             "Run 'bash scripts/warmup_models.sh' to download models, or execute via Docker."
         )
 
-    storage = QdrantStorageAdapter(client=client, vector_size=embedder.dimension)
-    chunker = TablePreservingChunker()
+    try:
+        container_ctx = QdrantContainer(image="qdrant/qdrant:v1.20.2")
+        container_ctx.__enter__()
+    except Exception as exc:
+        pytest.skip(f"Docker/Qdrant testcontainer unavailable in this environment: {exc}")
 
-    results = run_ingestion_pipeline(
-        config=config,
-        embedder=embedder,
-        storage=storage,
-        chunker=chunker,
-    )
+    try:
+        client = container_ctx.get_client()
+        storage = QdrantStorageAdapter(
+            client=client,
+            vector_size=embedder.dimension,
+            dense_model_name=embedder.dense_model_name,
+            sparse_model_name=embedder.sparse_model_name,
+        )
+        chunker = TablePreservingChunker()
 
-    assert results["active_documents"] == 2
-    assert results["archived_documents"] == 1
-    assert results["points_indexed"] >= 2
-    assert results["chunks_generated"] == results["points_indexed"]
+        results = run_ingestion_pipeline(
+            config=config,
+            embedder=embedder,
+            storage=storage,
+            chunker=chunker,
+        )
 
-    # Verify that exactly 0% archived documents are indexed
-    points, _ = client.scroll(
-        collection_name="e2e_governed_docs",
-        limit=50,
-        with_payload=True,
-        with_vectors=True,
-    )
+        assert results["active_documents"] == 2
+        assert results["archived_documents"] == 1
+        assert results["points_indexed"] >= 2
+        assert results["chunks_generated"] == results["points_indexed"]
 
-    assert len(points) >= 2, "Expected at least 2 points indexed in Qdrant collection"
+        # Verify that exactly 0% archived documents are indexed
+        points, _ = client.scroll(
+            collection_name="e2e_governed_docs",
+            limit=50,
+            with_payload=True,
+            with_vectors=True,
+        )
 
-    # Symmetric set comparison guarantees active docs exist and NO leaked archived docs
-    doc_ids_in_store = {p.payload["doc_id"] for p in points if p.payload and "doc_id" in p.payload}
-    assert doc_ids_in_store == {"DOC-HR-001", "DOC-SEC-002"}
+        assert len(points) >= 2, "Expected at least 2 points indexed in Qdrant collection"
 
-    for p in points:
-        assert p.payload is not None
-        assert p.payload["status"] in ("current", "deprecated")
-        assert "is_tabular" in p.payload
-        assert isinstance(p.vector, dict)
-        dense_vec = p.vector["dense"]
-        assert isinstance(dense_vec, list)
-        assert len(dense_vec) == embedder.dimension
-        sparse_vec = p.vector["sparse"]
-        assert hasattr(sparse_vec, "indices")
-        assert hasattr(sparse_vec, "values")
-        assert len(sparse_vec.indices) > 0
-        assert len(sparse_vec.indices) == len(sparse_vec.values)
+        # Symmetric set comparison guarantees active docs exist and NO leaked archived docs
+        doc_ids_in_store = {
+            p.payload["doc_id"] for p in points if p.payload and "doc_id" in p.payload
+        }
+        assert doc_ids_in_store == {"DOC-HR-001", "DOC-SEC-002"}
+
+        for p in points:
+            assert p.payload is not None
+            assert p.payload["status"] in ("current", "deprecated")
+            assert "is_tabular" in p.payload
+            assert isinstance(p.vector, dict)
+            dense_vec = p.vector["dense"]
+            assert isinstance(dense_vec, list)
+            assert len(dense_vec) == embedder.dimension
+            sparse_vec = p.vector["sparse"]
+            assert hasattr(sparse_vec, "indices")
+            assert hasattr(sparse_vec, "values")
+            assert len(sparse_vec.indices) > 0
+            assert len(sparse_vec.indices) == len(sparse_vec.values)
+    finally:
+        container_ctx.__exit__(None, None, None)

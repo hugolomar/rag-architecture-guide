@@ -78,6 +78,25 @@ def test_parse_markdown_without_frontmatter_fallback_heading(tmp_path: Path) -> 
     assert canonical.keywords == []
 
 
+def test_parse_markdown_preserves_leading_hash_in_h1_title(tmp_path: Path) -> None:
+    """Verify H1 title parsing strips only the '# ' prefix without eating '#' inside title."""
+    doc_path = tmp_path / "priority_doc.md"
+    doc_path.write_text("# #1 Priority Security Standard\nBody text.\n", encoding="utf-8")
+
+    record = ManifestRecord(
+        doc_id="DOC-SEC-002",
+        relative_path="priority_doc.md",
+        department=Department.SECURITY,
+        allowed_groups=[IdPGroup.SECURITY_ONCALL],
+        classification=Classification.INTERNAL,
+        status=LifecycleStatus.CURRENT,
+    )
+
+    canonical = parse_markdown_document(doc_path, record)
+
+    assert canonical.title == "#1 Priority Security Standard"
+
+
 def test_parse_markdown_subheading_ignored_fallback_to_file_stem(tmp_path: Path) -> None:
     """Verify H2 subheadings (##) do not count as titles, falling back to formatted file stem."""
     doc_path = tmp_path / "employee-onboarding_checklist.md"

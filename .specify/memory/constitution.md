@@ -1,19 +1,10 @@
 <!--
 SYNC IMPACT REPORT
-Version change: 1.2.2 -> 2.0.0
+Version change: 2.1.0 -> 2.1.1
 List of modified principles:
-- Consolidate 31 articles into 16 high-density architectural invariants optimized for LLM comprehension and deterministic verification.
-- Section I (Domain Limits & Hexagonal Core): Unify domain purity, dependency inversion, and composition root discipline (Article 2). Enforce nominal subtyping via abc.ABC while eliminating redundant NotImplementedError article (Article 3). Abstract governance validation and closed catalogs without hardcoding business enum names (Article 4).
-- Section II (Dependencies & Environment): Generalize runtime environment pinning (.python-version, pyproject.toml) and single lockfile discipline (Article 6).
-- Section III (Security by Design): Consolidate Zero-Trust, deterministic security trimming, and pre-inference filtering into a unified invariant (Article 7).
-- Section IV (Retrieval & Evaluation): Correct default retrieval contract top_k to 3 aligning with evals and ADR 0011; formalize dual dense/sparse representation parity (Articles 9, 10).
-- Section V (Verification & Executable Architecture): Unify testing pyramid with real-infrastructure requirement and automated CI gates (Articles 10, 11).
-- Section VI (Observability & Operation): Consolidate structured logging, distributed tracing, zero telemetry loss, and data hygiene into unified observability invariant (Article 12).
-- Section VII (Deployment & Lifecycle): Consolidate multi-stage container packaging and single-command orchestration invariants (Article 13).
-- Section VIII (Governance): Retain supremacy, amendment protocol, SemVer, and compliance rules (Articles 14-16).
+- Housekeeping (PATCH): Mark Spec 002 runtime/evaluation alignment and complementary ADR/doc updates as completed in the sync impact report.
 Migration impact:
-- MAJOR amendment. Eliminates specification drift, removes micro-style linters from constitutional scope, and updates contract test tests/contract/test_constitution_governance.py to match new article numbers.
-Follow-up TODOs: Update tests/contract/test_constitution_governance.py and add scripts/check.sh.
+- PATCH update reflecting completion of HTTP audit telemetry (Article 13), Qdrant collection embedding model parity verification (Article 10 / Qdrant v1.20.2+), and synchronized updates across ADRs 0006, 0007, 0009, specs/002-query-api/, and docs/notes/04-next-steps-and-pipeline-evolution.md.
 -->
 
 # Enterprise Governed RAG Constitution
@@ -68,9 +59,9 @@ Direct environment mutations or dependency additions outside `pyproject.toml` an
 
 Callers, query strings, and transport paths are untrusted. Identity context is resolved exclusively through the authoritative identity provider, never from user-supplied request headers or prompt text.
 
-Security trimming is deterministic and mandatory: document and chunk access is granted only when the caller's resolved groups intersect `allowed_groups`. Obsolete or archived documents (`status == archived`) are completely excluded from indexing and retrieval.
+Security trimming is deterministic: `archived` documents are excluded from indexing and retrieval, and queries only access chunks whose `allowed_groups` intersect the caller's resolved groups. Out-of-scope retrieval, counting, or existence checks are prohibited, even for outcome classification.
 
-All security trimming and lifecycle filtering executes before context is supplied to the generative model. The generative model never decides authorization. Retrieved document content must be isolated with clear boundary markers to prevent prompt injection.
+Authorization is never delegated to the generative model or deferred post-generation. Retrieved content is untrusted data and must be isolated with explicit boundary markers against prompt injection.
 
 ### Article 8 — Secrets stay out of the tree
 
@@ -78,19 +69,19 @@ Credentials, API keys, tokens, and private hold-out evaluation datasets must nev
 
 ## IV. Retrieval and evaluation
 
-### Article 9 — The suites are the specification
+### Article 9 — Evaluation governance and behavioral contract
 
-Evaluation suites (`evals/`) define the formal behavioral contract of the system. A single security leak (retrieving a prohibited document or emitting a prohibited keyword) is a deterministic failure; aggregate retrieval metrics never offset a security violation.
+Evaluation suites (`evals/`) serve as the executable behavioral contract of the system. A single security leak (retrieving a prohibited document or emitting a prohibited keyword) is a deterministic failure; aggregate retrieval metrics never offset a security violation.
 
-Pipeline responses conform strictly to four mutually exclusive behaviors: `ground_answer`, `deny_access`, `abstain`, or `clarify`. Refusals (`deny_access`, `abstain`) must return an explicit refusal response.
+Pipeline responses must conform deterministically to mutually exclusive behaviors (`ground_answer`, `deny_access`, `abstain`, `clarify`), with the complete mapping from pipeline state explicitly defined in the governing specification. Refusals must be explicit and never disclose unauthorized content.
 
-The validation suite serves as the blocking pull-request gate. The protected suite is isolated and reserved strictly for release gating.
+Evaluation suites must exercise the production pipeline without case-specific harness heuristics. The validation suite is the blocking pull-request gate and must never be used for tuning; the protected suite is isolated strictly for release gating.
 
 ### Article 10 — Dual written-token and semantic retrieval
 
 Retrieval must support both semantic matching (by meaning) and exact written-token matching (flags, error codes, configuration keys, and exact identifiers).
 
-Dense and sparse representations are computed before storage. The query path uses the exact same model identity, dimensions, and channel transforms as the ingestion path. Changing the embedding model requires creating a new collection and re-indexing the corpus; mixing embedding representations within a single collection is prohibited.
+Dense and sparse representations are computed before storage. Ingestion and query paths must use the exact same model identity, dimensions, and channel transforms; mismatches against an indexed collection must be detected and fail loudly before querying. Changing embedding models requires creating a new collection and re-indexing the corpus; mixing embedding representations within a single collection is prohibited.
 
 ## V. Verification and quality
 
@@ -118,7 +109,7 @@ Every deployable process emits structured JSON logs to stdout, metrics, and dist
 
 Batch processes must guarantee zero telemetry loss: all OpenTelemetry exporters must be flushed (`force_flush`) and cleanly shut down prior to process termination. Completion status is reported strictly via process exit codes.
 
-Telemetry signals must never contain credentials, raw authorization tokens, personal data, or restricted document body text.
+Audit telemetry must record the opaque caller subject identifier, resolved group memberships, and outcome behavior. Telemetry signals must never contain credentials, raw authorization tokens, direct personal identifiers (such as names or email addresses), or restricted document body text.
 
 ### Article 14 — Container packaging and single-command deployment
 
@@ -146,4 +137,4 @@ This constitution follows Semantic Versioning:
 
 Every plan, specification, and pull request must record compliance against this constitution.
 
-**Version**: 2.0.0 | **Ratified**: 2026-10-27 | **Last Amended**: 2026-11-13
+**Version**: 2.1.1 | **Ratified**: 2026-10-27 | **Last Amended**: 2026-12-01

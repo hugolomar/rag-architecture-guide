@@ -25,7 +25,7 @@ Architectural enforcement is partitioned across three non-overlapping layers:
 | :--- | :--- | :--- | :--- | :--- |
 | **Layer & module isolation** | Inward dependency direction; no leakage of infrastructure or adapters into domain or orchestration | `import-linter` | Static graph analysis (`uv run lint-imports`) | Articles 2, 12 · ADR 0016 |
 | **Class contract structure** | Ports inherit from `abc.ABC` with `@abstractmethod`; concrete adapters explicitly inherit from domain ports | `pytest` + `inspect` | In-memory reflection in `tests/contract/` | Articles 3, 12 |
-| **Interface type safety** | Signature compatibility, return types (`Sequence[VectorizedChunk]`), and strict domain enums | `mypy --strict` | Static type checking (`uv run mypy src tests`) | Articles 1, 4 · ADR 0016 |
+| **Interface type safety** | Signature compatibility, return types (`Sequence[VectorizedChunk]`), and strict domain enums | `mypy --strict` | Static type checking (`uv run mypy src tests evals`) | Articles 1, 4 · ADR 0016 |
 | **External boundary drift** | Governance manifest schema compliance and API OpenAPI contracts | `pytest` + `pydantic` / `spectral` | Contract tests in `tests/contract/` | Articles 4, 12 · ADR 0007 |
 
 ---
@@ -36,11 +36,17 @@ Architectural enforcement is partitioned across three non-overlapping layers:
 
 ### Active Contracts in `.importlinter`:
 1. **`domain-isolation` (`src.domain`):**
-   - **Rule:** `src.domain` must have zero direct or indirect dependencies on `src.adapters`, `src.ingestion`, or third-party infrastructure SDKs (`qdrant_client`, `fastembed`, `opentelemetry`).
-   - **Rationale:** The business domain must remain pure, deterministic, and free from external I/O or vendor lock-in (Article 2).
+   - **Rule:** `src.domain` must have zero direct or indirect dependencies on `src.adapters`, `src.config`, `src.ingestion`, `src.api`, `src.orchestration`, or third-party infrastructure SDKs (`qdrant_client`, `fastembed`, `opentelemetry`, `fastapi`, `litellm`, `jwt`).
+   - **Rationale:** The business domain must remain pure, deterministic, and free from external I/O, settings plumbing, or vendor lock-in (Article 2).
 2. **`pipeline-isolation` (`src.ingestion.pipeline`):**
    - **Rule:** The batch ingestion orchestrator must have zero imports from concrete storage or embedding adapters (`src.adapters.storage`, `src.adapters.embeddings`, `qdrant_client`, `fastembed`).
    - **Rationale:** Orchestration must interact strictly with domain ports via dependency injection; wiring concrete adapters is confined exclusively to the composition root (`src.ingestion.cli.py`).
+3. **`orchestration-isolation` (`src.orchestration`):**
+   - **Rule:** Runtime query orchestration must have zero imports from concrete infrastructure adapters (`src.adapters.storage`, `src.adapters.embeddings`, `src.adapters.generation`, `src.adapters.retrieval`, `src.adapters.auth`), `src.api`, `src.config`, or third-party SDKs (`qdrant_client`, `fastembed`, `litellm`, `jwt`).
+   - **Rationale:** Keeps application orchestration decoupled from HTTP transport, environment configuration, and provider clients.
+4. **`api-boundary-isolation` (`src.api.routes`, `src.api.schemas`):**
+   - **Rule:** HTTP route handlers and presentation schemas must not import concrete infrastructure adapters, `src.ingestion`, or third-party infrastructure SDKs directly (wiring goes through `src.api.dependencies`).
+   - **Rationale:** Confines concrete adapter construction and dependency injection strictly to the API composition root (`src/api/main.py` and `src/api/dependencies.py`).
 
 ### Why `import-linter` (and not `pytest-archon` or AST tests):
 - As documented in ADR 0016, `import-linter` provides fast-fail static analysis in Stage A prior to running any test suites.
@@ -58,11 +64,11 @@ uv run lint-imports
 `pytest` contract tests verify object-level and runtime structural properties that static linters cannot evaluate:
 
 ### 1. Abstract Port Validation (`test_behavioral_ports_are_abstract_classes`)
-- Verifies that cross-layer seams (`EmbedderPort`, `ChunkStorageWriterPort`) are classes, inherit from `abc.ABC`, and declare non-empty `__abstractmethods__` (Article 3).
+- Verifies that all cross-layer seams (`EmbedderPort`, `ChunkStorageWriterPort`, `TokenValidatorPort`, `RetrievalPort`, `GenerationPort`) are classes, inherit from `abc.ABC`, and declare non-empty `__abstractmethods__` (Article 3).
 - Ensures that interfaces cannot be instantiated directly without an implementation.
 
 ### 2. Strict Adapter Subclassing (`test_concrete_adapters_inherit_from_domain_ports`)
-- Verifies that concrete adapters (`FastEmbedAdapter`, `QdrantStorageAdapter`) explicitly subclass their respective domain ports (`issubclass(adapter_cls, port_cls)`).
+- Verifies that all concrete adapters (`FastEmbedAdapter`, `QdrantStorageAdapter`, `OIDCValidatorAdapter`, `QdrantRetrievalAdapter`, `LiteLLMGenerationAdapter`, `MockGenerationAdapter`) explicitly subclass their respective domain ports (`issubclass(adapter_cls, port_cls)`).
 - Enforces the constitutional rule that **duck typing is strictly prohibited across layer boundaries** (Article 3: *"An adapter must inherit from the port. A class that merely exposes methods of the same name does not satisfy the port"*).
 
 ### 3. Test Isolation and Parametrization Discipline
@@ -94,7 +100,7 @@ To guarantee fast feedback and zero test suite pollution, Stage A checks execute
 uv run ruff check .
 
 # 2. Strict static typing and port signature matching
-uv run mypy src tests
+uv run mypy src tests evals
 
 # 3. Hexagonal layer boundary and import graph verification
 uv run lint-imports

@@ -32,3 +32,10 @@ The document `.specify/memory/constitution.md` is the supreme architectural and 
 
 3. **Spec Kit Skill Delegation**:
    When amending the constitution or ratifying new articles, prioritize using the `/speckit-constitution` skill workflow.
+
+4. **Constitution Check Integrity in Plans (Zero-Drift & Anti-Hallucination)**:
+   When authoring, reviewing, or updating the `Constitution Check` section in any `specs/*/plan.md`:
+   - Inspect `.specify/memory/constitution.md` directly. It is the sole authority for valid article numbers and titles.
+   - NEVER cite an article number not present in `.specify/memory/constitution.md`.
+   - NEVER confuse Architecture Decision Record (ADR) numbers or titles with Constitutional Articles.
+   - Every `PASS` must be justified with the concrete enforcing technical mechanism. Claims of "100% PASS with 0 Violations" without evidence are strictly prohibited.

@@ -4,7 +4,7 @@
 
 Notes 01–03 establish the corpus, the governance manifest, and the evaluation-first baseline. ADRs 0001–0017 establish the technology choices, clean hexagonal boundaries, and CI delivery platform. 
 
-This note outlines the evolutionary roadmap for the RAG pipeline beyond the initial baseline. In accordance with Article 5 (Simplicity and proportionality) and Article 9 (The suites are the specification), complexity is introduced in measured, data-driven phases: each technique is evaluated against baseline metrics before becoming permanent.
+This note outlines the evolutionary roadmap for the RAG pipeline beyond the initial baseline. In accordance with Article 5 (Simplicity and proportionality) and Article 9 (Evaluation governance and behavioral contract), complexity is introduced in measured, data-driven phases: each technique is evaluated against baseline metrics before becoming permanent.
 
 ---
 
@@ -26,12 +26,12 @@ The evolution is structured into three progressive phases, ordered by operationa
 Semantic reranking provides the highest immediate quality gain with the lowest architectural complexity. It does not introduce external API dependencies or network latency; it runs entirely in-process.
 
 ### Architecture and placement
-The reranker lives exclusively inside the **retrieval adapter** (`src/adapters/retrieval.py`). The domain port signature (`retrieve_fn(query, user_id, top_k=5)`) remains unchanged.
+The reranker lives exclusively inside the **retrieval adapter** (`src/adapters/retrieval/qdrant_retrieval.py`). The `RetrievalPort` contract remains unchanged.
 
 The execution sequence is strictly ordered:
 1. **Candidate retrieval:** Qdrant performs hybrid search (Dense + BM25 with Reciprocal Rank Fusion) retrieving an expanded window of candidates (e.g. `limit=20`).
 2. **Security trimming (MANDATORY FIRST):** The candidate chunks are filtered against the caller's identity groups (`allowed_groups`). Chunks the user is not allowed to read are eliminated immediately.
-3. **Cross-encoder reranking:** A lightweight cross-encoder (such as `bge-reranker-base` or `ms-marco-MiniLM` via FastEmbed / ONNX runtime) scores only the authorized candidates against the query and selects the final `top_k=5`.
+3. **Cross-encoder reranking:** A lightweight cross-encoder (such as `bge-reranker-base` or `ms-marco-MiniLM` via FastEmbed / ONNX runtime) scores only the authorized candidates against the query and selects the final `top_k`.
 4. **Result emission:** Top-k authorized chunks are returned to the domain orchestrator with ranking metadata.
 
 > **Security Invariant:** The reranker never processes unauthorized documents. Security trimming always precedes reranking.
@@ -82,7 +82,7 @@ Instead of unconditionally passing retrieved chunks to the generation model, CRA
    - When evidence is verified and adequate: `ground_answer`.
    - When evidence is insufficient or completely absent: formal `abstain`.
    - When the question conflicts between multiple domains or requires missing parameters: structured `clarify`.
-   - When the user lacks permissions: deterministic `deny_access` (which short-circuits before CRAG evaluation).
+   - When the caller holds no service-level entitlement: deterministic `deny_access` (which short-circuits before retrieval and CRAG evaluation; empty post-trimming outcomes resolve uniformly to `abstain`).
 
 ### When to trigger Phase 3
 Phase 3 is triggered when evaluation metrics on the validation suite demonstrate that linear generation produces hallucinations on edge cases where retrieval confidence is low, and when automated abstention or clarification is needed to satisfy production reliability SLAs.
