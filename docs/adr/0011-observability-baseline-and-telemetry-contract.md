@@ -51,6 +51,13 @@ Every relevant signal should carry correlation identifiers where applicable:
 - Never log restricted chunk content in observability payloads.
 - For denied/trimmed evidence, log metadata only (for example: `doc_id`, decision reason, stage),
   not document text.
+- **Omit raw user query text from operational telemetry (logs, metrics, and system traces):**
+  free-text queries may contain PII or confidential business context that generic regex scrubbers
+  cannot reliably detect, and operational backends (Loki, Tempo, Prometheus) are scoped to
+  infrastructure/SRE diagnosis rather than business-content inspection. Operational signals record
+  only safe correlation and outcome metadata (`trace_id`, `span_id`, `request_id`, opaque `user_id`,
+  `behavior`, `status_code`, `latency_ms`, and optional numeric length). Query-text capture is
+  reserved exclusively for the AI-observability plane (ADR 0013).
 - Prompt/response capture, if enabled, must follow the data-minimization rules above.
 
 ### 5) Provider and stack neutrality

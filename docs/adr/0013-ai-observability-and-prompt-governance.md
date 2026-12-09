@@ -47,6 +47,10 @@ For each query execution, record AI-semantic telemetry with at least:
   `doc_id`, reason, and stage. The same document can be allowed for another caller; that execution
   still records identifiers, not the chunk text.
 - Prompt/response capture must support configurable redaction for sensitive fields.
+- **Boundary with operational telemetry (ADR 0011 / ADR 0012):** user query text and prompt/response
+  artifacts are captured exclusively in Langfuse (subject to AI-plane access controls and redaction)
+  and are never emitted to operational logs or system traces (Loki/Tempo), which carry only correlation
+  identifiers and non-sensitive operational metadata.
 
 ### 4) Integration boundary
 
