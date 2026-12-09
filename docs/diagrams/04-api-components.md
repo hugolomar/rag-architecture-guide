@@ -4,7 +4,7 @@ C4 level 3, inside the RAG API container from the container diagram. The process
 
 FastAPI is the HTTP boundary where input is validated. Group resolution, retrieval, and generation sit behind it. The evaluation harness calls the retrieval and generation ports directly without going through HTTP.
 
-The query is embedded with FastEmbed, with the same transforms ingestion used for a query (ADR 0005). Retrieval passes the caller's groups to Qdrant. Qdrant applies that intersection, and the lifecycle filter, before it returns candidates (ADR 0006). Generation sees only that evidence. The generation adapter uses LiteLLM in-process and calls Gemini Flash as the initial provider (ADR 0008). API components emit OTLP telemetry through an exporter component toward the OpenTelemetry Collector (ADR 0011 and ADR 0012).
+The query is embedded with FastEmbed, with the same transforms ingestion used for a query (ADR 0005). Retrieval passes the caller's groups to Qdrant. Qdrant applies that intersection, and the lifecycle filter, before it returns candidates (ADR 0006). Generation sees only that evidence. The generation adapter uses LiteLLM in-process and calls Gemini Flash as the initial provider (ADR 0008). API components emit OTLP telemetry through an exporter component toward Grafana Alloy (ADR 0011 and ADR 0012).
 
 The domain ports are `TokenValidatorPort.validate_token(token)`, `RetrievalPort.retrieve(query, caller_groups, top_k=3)`, and `GenerationPort.generate(query, context, user_id)`. They are `abc.ABC` implementations, and the data that crosses them uses strict Pydantic models (ADR 0004). The evaluation harness invokes the production orchestrator and ports via `retrieve_fn` and `generate_fn` adapters without going through HTTP.
 
@@ -58,7 +58,7 @@ graph TD
   IdP["Identity provider<br/>OIDC/JWKS authority<br/>Keycloak local, enterprise IdP in production"]
   Qdrant[("Qdrant<br/>Filters by allowed_groups and status")]
   LLM["LLM provider<br/>Initial: Gemini Flash via AI Studio"]
-  OTel["OpenTelemetry Collector"]
+  OTel["Grafana Alloy (OTLP Collector)"]
   LF["Langfuse<br/>AI semantic traces and prompt governance"]
 
   Employee -- "Asks a question" --> HTTP

@@ -1,12 +1,16 @@
-# Note 07: Operational nice-to-haves (live re-ingestion & stale-chunk cleanup)
+# Note 07: Operational and architectural nice-to-haves
 
 **Date:** 2026-12-09 · **Status:** backlog (nice-to-have)
 
-Note 04 tracks ML and retrieval pipeline evolution (reranking, query rewriting, CRAG). This note records an **operational data-plane nice-to-have** intentionally deferred from the initial baseline to preserve simplicity (Constitution Article 5): keeping Qdrant clean when previously indexed documents are archived, removed, or shortened during live re-ingestion.
+Note 04 tracks ML and retrieval pipeline evolution (reranking, query rewriting, CRAG). This note records **operational and architectural nice-to-haves** intentionally deferred from the initial baseline to preserve simplicity (Constitution Article 5):
+
+1. Keeping Qdrant clean when previously indexed documents are archived, removed, or shortened during live re-ingestion.
+2. Separating prompt assembly and citation verification from concrete LLM gateway adapter code once prompt governance or multi-prompt orchestration is introduced.
+3. Adding automatic LLM provider/model fallback routing via `litellm.Router` once observability and multi-model evaluation are in place.
 
 ---
 
-## Live Re-Ingestion: Archived, Deleted, and Shortened Documents
+## 1. Live Re-Ingestion: Archived, Deleted, and Shortened Documents
 
 ### Current behavior
 Running `docker compose --env-file .env -f docker/docker-compose.yml run --rm ingestion` (or `bash scripts/up.sh --ingest`) while the Query API is running works live without restarting the API for **adding new documents** or **updating documents with the same or greater chunk count**:
@@ -27,3 +31,36 @@ Because `run_ingestion_pipeline` filters out `archived_records` in memory and pe
   - Point `api` at a stable Qdrant alias (e.g. `governed_documents`).
   - Ingestion writes into a fresh versioned collection (e.g. `governed_documents_<timestamp_or_hash>`), validates point counts and parity, atomically switches the alias via `update_collection_aliases`, and deletes the previous collection.
   - *Benefits:* zero orphaned chunks, zero stale permissions, zero read-inconsistency window, and seamless zero-downtime embedding model migrations.
+
+
+## 2. Prompt Assembly & Citation Verification Boundary
+
+### Current behavior
+`GenerationPort.generate(query, context, user_id) -> GenerationResult` is modeled as a high-level semantic port so `QueryOrchestrator` operates purely on domain objects (`RetrievedChunk`, `GenerationResult`) and `MockGenerationAdapter` can work directly on chunks without parsing prompt strings.
+
+As a result, `LiteLLMGenerationAdapter` (`src/adapters/generation/litellm_adapter.py`) currently handles two distinct responsibilities in one class:
+1. **Model gateway transport (pure adapter):** invoking `litellm.completion`, managing API keys, timeouts, structured output schemas, and mapping SDK exceptions to `TimeoutError` / `GenerationProviderError`.
+2. **Synthesis & prompt policy (application-level concern):** constructing the prompt with XML `<evidence>` delimiters, sanitizing injected tags, defining `ground_answer`/`abstain`/`clarify` instructions, and deterministically verifying `cited_chunk_ids` against authorized chunks.
+
+### Current limitation
+Keeping both responsibilities inside `LiteLLMGenerationAdapter` is intentional and proportional while the system has a single synthesis step and a single real LLM adapter (Constitution Article 5). However, prompt framing and citation verification are application/governance policies rather than LiteLLM transport details, so leaving them inside a concrete adapter creates coupling and potential duplication once prompts become versioned artifacts or additional LLM steps/adapters are added.
+
+### Candidate approach & when to trigger
+- **Extract reusable synthesis helpers:** move prompt assembly (e.g., an application-layer `PromptBuilder` backed by a `PromptRegistryPort`) and deterministic citation verification out of `LiteLLMGenerationAdapter` into shared application/domain helpers, leaving the adapter focused strictly on LLM gateway invocation and response parsing.
+- **When to trigger:** revisit when implementing **Langfuse Prompt Governance** (ADR 0013), where prompts are versioned and tagged by environment outside adapter code, or **Query Rewriting / CRAG** (Note 04, Phases 2–3), which introduce multiple distinct prompts coordinated inside `src/orchestration/`.
+
+---
+
+## 3. LLM Provider Fallback & Resilience Routing (`litellm.Router`)
+
+### Current behavior
+`LiteLLMGenerationAdapter` (`src/adapters/generation/litellm_adapter.py`) calls a single configured model (`LLM_MODEL_NAME`) via `litellm.completion(..., num_retries=0)`. Transient rate limits (`429`), quota exhaustion on the free tier, or upstream `5xx` outages surface directly as `GenerationProviderError` (`502`) or `TimeoutError` (`504`).
+
+### Current limitation
+Without a secondary model or failover policy, temporary provider instability or free-tier quota exhaustion immediately degrades query availability. Introducing fallbacks before observability (ADRs 0012–0013) and Phase 2 semantic evaluation (ADR 0015) would be premature, however, because silent failovers would be invisible in traces/metrics and untested for behavioral parity (`ground_answer`/`abstain`/`clarify` and citation accuracy).
+
+### Candidate approach & constraints
+- **LiteLLM in-process `Router`:** configure a primary + fallback model list (with cooldowns and optional RPM/TPM guards) strictly inside `LiteLLMGenerationAdapter`, keeping `GenerationPort` and `QueryOrchestrator` unchanged.
+- **Latency budget constraint:** total attempt time across primary and fallback must stay strictly within `APISettings.timeout_budget_seconds` (currently `10.0s`) so HTTP `504` guarantees from ADR 0007 remain intact.
+- **Governance & data-policy constraint (ADRs 0008–0009):** fallback models must be explicitly approved for the same data-handling posture as the primary provider (never silently fail over governed payloads to an unapproved provider), and every fallback event must be visible in operational/AI telemetry (`model_used`, `fallback_triggered`).
+- **When to trigger:** after operational + AI observability (`003`–`004`) and Phase 2 RAGAS evaluations are active so fallback rate, latency impact, and output quality can be measured against the primary model.

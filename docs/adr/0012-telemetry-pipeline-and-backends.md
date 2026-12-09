@@ -1,7 +1,7 @@
 # ADR 0012: Telemetry Pipeline and Backends
 
-- Status: Accepted
-- Date: 2026-10-23
+- Status: Accepted (Amended 2026-12-09)
+- Date: 2026-10-23 (Amended: 2026-12-09)
 
 ## Context
 
@@ -18,10 +18,10 @@ Requirements from current architecture:
 
 ## Decision
 
-Use a Grafana-oriented OSS stack for system telemetry:
+Use a Grafana-oriented OSS stack for system telemetry with **Grafana Alloy** as the single unified collector:
 
-- **OpenTelemetry Collector** as the ingestion/processing entrypoint for telemetry signals.
-- **Prometheus** for metrics storage and query.
+- **Grafana Alloy** as the unified ingestion/processing entrypoint for both application OTLP telemetry (`api`, `ingestion`) and Docker container `stdout`/`stderr` logs for supporting infrastructure services (`qdrant`, `keycloak`).
+- **Prometheus** for metrics storage, scraping/remote-write ingestion, and alert evaluation.
 - **Alertmanager** for metric-alert routing, grouping, and notification dispatch.
 - **Loki** for structured log storage.
 - **Tempo** for distributed tracing storage.
@@ -29,21 +29,21 @@ Use a Grafana-oriented OSS stack for system telemetry:
 
 Signal flow:
 
-1. Runtime and ingestion emit OpenTelemetry traces/metrics/logs.
-2. Signals go to the OpenTelemetry Collector (OTLP).
-3. Collector exports:
+1. Runtime (`api`) and ephemeral batch (`ingestion`) emit OpenTelemetry traces, metrics, and logs via OTLP to **Grafana Alloy**.
+2. **Grafana Alloy** also scrapes Docker container `stdout`/`stderr` logs for supporting infrastructure (`qdrant`, `keycloak`), explicitly excluding `api` and `ingestion` containers so OTLP application logs are never duplicated.
+3. Grafana Alloy exports:
    - metrics to Prometheus,
    - logs to Loki,
    - traces to Tempo.
 4. Prometheus evaluates metric alert rules and sends firing alerts to Alertmanager.
-5. Grafana reads from Prometheus/Loki/Tempo.
+5. Grafana reads from Prometheus, Loki, and Tempo with cross-signal `trace_id` correlation.
 
 Ingestion is an ephemeral job, so each run must call telemetry exporter
-`force_flush()/shutdown()` before process exit (as required by ADR 0011).
+`force_flush()/shutdown()` before process exit (as required by ADR 0011). In local Docker Compose, mounting `/var/run/docker.sock` (read-only) is restricted strictly to the `alloy` service.
 
 ## Rationale
 
-- OpenTelemetry Collector centralizes routing and reduces per-service backend coupling.
+- **Grafana Alloy** centralizes OTLP routing and container log collection in a single lightweight collector, eliminating the need to run both a standalone OpenTelemetry Collector and a separate log-scraping agent (such as Promtail) in local Compose.
 - Loki + Tempo + Prometheus + Grafana is a common, lightweight local stack for correlated
   operational diagnosis.
 - Alertmanager keeps alert routing/grouping separate from application code and runtime services.
@@ -63,7 +63,10 @@ Ingestion is an ephemeral job, so each run must call telemetry exporter
    - Cons: higher resource footprint for a system that does not need large-scale text analytics.
    - Rejected.
 
-A single backend is not reconsidered here: ADR 0011 already requires traces, metrics, and logs correlated by `trace_id`. One backend would leave weak multi-signal correlation and poor traceability for distributed issues.
+3. **Standalone OpenTelemetry Collector + separate log agent (original 2026-10-23 choice)**
+   - Pros: vendor-neutral collector binary; avoids `/var/run/docker.sock` if infrastructure logs are omitted.
+   - Cons: either leaves infrastructure container logs (`qdrant`, `keycloak`) uncollected in Loki, or requires running a second collector container alongside OTel Collector.
+   - Superseded on 2026-12-09 in favor of **Grafana Alloy** as a single unified collector.
 
 ## Consequences
 
@@ -71,6 +74,7 @@ A single backend is not reconsidered here: ADR 0011 already requires traces, met
 - **Positive:** unified correlation across traces, logs, and metrics.
 - **Negative:** additional operational components in local stack (collector + 5 platform services).
 - **Negative:** requires dashboard/alert maintenance discipline as features evolve.
+- **Negative:** requires mounting `/var/run/docker.sock` (read-only) on the `alloy` container in local Compose to collect `qdrant` and `keycloak` container logs.
 - **Boundary:** this ADR does not define AI-semantic trace schema, prompt registry workflows, or
   model-cost analytics workflows.
 - **Follow-up:** ADR 0013 defines AI observability, prompt-governance workflows, and the semantic

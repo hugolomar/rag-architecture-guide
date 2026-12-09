@@ -28,7 +28,7 @@ graph TD
     API["RAG API (Runtime Plane)<br/>Python 3.14 / FastAPI · Resolves caller · Hybrid search · Generates"]
     Harness["Evaluation Harness<br/>pytest · Evaluates identical domain retrieval & generation ports"]
     Qdrant[("Qdrant Vector Store<br/>Dense + Sparse BM25 vectors<br/>Pre-inference ACL & status filtering")]
-    Observability["Observability & Telemetry<br/>Active: OTel SDK (stdout JSON & spans)<br/>Deferred: OTLP collector · Grafana · Langfuse"]
+    Observability["Observability & Telemetry<br/>Active: OTel SDK (stdout JSON & spans)<br/>Deferred: Grafana Alloy · Grafana stack · Langfuse"]
   end
 
   Employee["Employee / Caller"]
@@ -78,7 +78,7 @@ graph TD
 | **API Runtime** | FastAPI (stateless, OpenAPI contract-first) | [ADR 0007](docs/adr/0007-api-orchestration-and-http-contract.md) | **Implemented** |
 | **LLM Gateway** | LiteLLM in-process (Google AI Studio Gemini Flash) | [ADR 0008](docs/adr/0008-llm-provider-and-gateway.md) | **Implemented** |
 | **Identity & Access** | OIDC Bearer tokens (Keycloak for local/CI) | [ADR 0009](docs/adr/0009-runtime-security-and-trust-boundaries.md), [ADR 0010](docs/adr/0010-identity-provider-and-oidc-token-validation.md) | **Implemented** |
-| **Observability** | OpenTelemetry SDK + OTLP + Grafana stack + Langfuse | [ADR 0011](docs/adr/0011-observability-baseline-and-telemetry-contract.md), [ADR 0012](docs/adr/0012-telemetry-pipeline-and-backends.md), [ADR 0013](docs/adr/0013-ai-observability-and-prompt-governance.md) | **Partial** — OTel SDK, traces, metrics, and stdout JSON audit logs implemented (**ADR 0011**); OTel Collector / Grafana (**ADR 0012**) and Langfuse (**ADR 0013**) **Deferred** |
+| **Observability** | OpenTelemetry SDK + OTLP + Grafana stack + Langfuse | [ADR 0011](docs/adr/0011-observability-baseline-and-telemetry-contract.md), [ADR 0012](docs/adr/0012-telemetry-pipeline-and-backends.md), [ADR 0013](docs/adr/0013-ai-observability-and-prompt-governance.md) | **Partial** — OTel SDK, traces, metrics, and stdout JSON audit logs implemented (**ADR 0011**); Grafana Alloy / Grafana stack (**ADR 0012**) and Langfuse (**ADR 0013**) **Deferred** |
 | **Evaluation Gates** | Multi-gate policy (`dev_set`, `val_set`, `protected_set`) | [ADR 0014](docs/adr/0014-evaluation-governance-and-quality-gates.md), [ADR 0015](docs/adr/0015-evaluation-stack-and-tooling-boundaries.md) | **Partial** — Phase 1 deterministic suites & runners implemented (**ADR 0014**); Phase 2 RAGAS semantic gates (**ADR 0015**) **Deferred** |
 | **CI Platform** | Jenkins fail-fast delivery pipeline (`Jenkinsfile`, MkDocs, SonarQube) | [ADR 0016](docs/adr/0016-jenkins-ci-platform-and-pipeline-implementation.md) | **Deferred** (local Stage A checks implemented via `scripts/check.sh`) |
 | **Deployment** | Multi-stage Docker containers + Compose | [ADR 0017](docs/adr/0017-local-deployment-and-container-packaging.md) | **Implemented** (`qdrant`, `keycloak`, `ingestion`, `api` via `scripts/up.sh`) |
