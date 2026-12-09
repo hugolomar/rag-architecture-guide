@@ -94,10 +94,12 @@ bash scripts/check.sh
 ```
 
 ### 2. Run the Full Local Stack (Compose + Keycloak + Ingestion + Query API)
-Copy `.env.example` to `.env`, set `GEMINI_API_KEY` and local Keycloak dev passwords, and bring up the stack in one command:
+Copy `.env.example` to `.env`, set `GEMINI_API_KEY` and local Keycloak dev passwords, and bring up the stack in one command (runs initial batch ingestion automatically on an empty Qdrant volume and skips it on subsequent starts; pass `--ingest` to force re-indexing):
 ```bash
 cp .env.example .env
 bash scripts/up.sh
+# Force re-indexing while or before running queries:
+bash scripts/up.sh --ingest
 ```
 For detailed step-by-step instructions:
 - Data Plane ingestion validation: [Ingestion Quickstart Guide](specs/001-document-ingestion/quickstart.md)

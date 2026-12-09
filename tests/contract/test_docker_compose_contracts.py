@@ -197,3 +197,22 @@ def test_model_warmup_sources_models_from_shared_vector_settings() -> None:
         assert "SharedVectorSettings" in content, (
             f"{path.relative_to(ROOT)} must source model identifiers from SharedVectorSettings"
         )
+
+
+def test_compose_decouples_ingestion_profile_and_dependencies() -> None:
+    """Assert ingestion uses an explicit profile and only depends on Qdrant, while API boots without re-ingesting."""
+    compose_data = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
+    services = compose_data.get("services", {})
+
+    ingestion = services.get("ingestion", {})
+    assert "ingestion" in ingestion.get("profiles", []), (
+        "docker-compose.yml 'ingestion' service must declare profiles: ['ingestion'] so 'compose up' does not re-ingest on every restart"
+    )
+    assert set(ingestion.get("depends_on", {}).keys()) == {"qdrant"}, (
+        "docker-compose.yml 'ingestion' service must depend only on 'qdrant'"
+    )
+
+    api = services.get("api", {})
+    assert set(api.get("depends_on", {}).keys()) == {"qdrant", "keycloak"}, (
+        "docker-compose.yml 'api' service must depend on 'qdrant' and 'keycloak' without blocking startup on 'ingestion'"
+    )
