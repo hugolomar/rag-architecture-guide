@@ -95,8 +95,8 @@ def telemetry_client() -> Iterator[TestClient]:
     app.dependency_overrides.clear()
 
 
-def _counter_total(metric_name: str) -> float:
-    """Return the aggregate value of a named in-memory OTEL counter metric."""
+def _metric_count(metric_name: str) -> float:
+    """Return the aggregate count or counter value of a named in-memory OTEL metric."""
     manager = app.state.telemetry_manager
     metrics_data = manager.metric_reader.get_metrics_data()
     assert metrics_data is not None
@@ -108,7 +108,7 @@ def _counter_total(metric_name: str) -> float:
                 if metric.name != metric_name:
                     continue
                 for point in getattr(metric.data, "data_points", []):
-                    total += float(getattr(point, "value", 0.0))
+                    total += float(getattr(point, "value", getattr(point, "count", 0.0)))
     return total
 
 
@@ -121,7 +121,8 @@ def test_query_returns_valid_trace_id_and_latency(
     telemetry_client: TestClient,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Verify successful queries emit trace identifiers and scrubbed audit logs."""
+    """Verify successful queries emit trace identifiers, scrubbed audit logs, and duration deltas."""
+    before_duration_count = _metric_count("api.query.duration")
     response = telemetry_client.post(
         "/query",
         headers={
@@ -154,6 +155,8 @@ def test_query_returns_valid_trace_id_and_latency(
 
     assert "secret-test-token-12345" not in captured.out
     assert "Telemetry sample." not in captured.out
+    assert "Test query for telemetry" not in captured.out
+    assert _metric_count("api.query.duration") >= before_duration_count + 1.0
 
 
 def test_query_error_path_emits_audit_log_and_increments_red_error_counter(
@@ -173,8 +176,8 @@ def test_query_error_path_emits_audit_log_and_increments_red_error_counter(
         retriever=DummyRetriever(),
         generator=DummyGenerator(),
     )
-    before_errors = _counter_total("api.query.errors")
-    before_requests = _counter_total("api.query.requests")
+    before_errors = _metric_count("api.query.errors")
+    before_requests = _metric_count("api.query.requests")
 
     response = telemetry_client.post(
         "/query",
@@ -197,8 +200,8 @@ def test_query_error_path_emits_audit_log_and_increments_red_error_counter(
     assert len(audit_record["span_id"]) == 16
     assert "secret-bad-token-999" not in captured.out
 
-    after_errors = _counter_total("api.query.errors")
-    after_requests = _counter_total("api.query.requests")
+    after_errors = _metric_count("api.query.errors")
+    after_requests = _metric_count("api.query.requests")
     assert after_errors >= before_errors + 1.0
     assert after_requests >= before_requests + 1.0
 

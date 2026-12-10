@@ -216,3 +216,68 @@ def test_compose_decouples_ingestion_profile_and_dependencies() -> None:
     assert set(api.get("depends_on", {}).keys()) == {"qdrant", "keycloak"}, (
         "docker-compose.yml 'api' service must depend on 'qdrant' and 'keycloak' without blocking startup on 'ingestion'"
     )
+
+
+# ==========================================
+# OBSERVABILITY STACK COMPOSE CONTRACTS
+# ==========================================
+
+
+def test_compose_observability_services_use_pinned_images_profiles_limits_and_healthchecks() -> (
+    None
+):
+    """Assert all six observability services declare profiles, pinned tags, mem_limit, and healthchecks."""
+    compose_data = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
+    services = compose_data.get("services", {})
+    expected_obs = ("alloy", "prometheus", "alertmanager", "loki", "tempo", "grafana")
+
+    for name in expected_obs:
+        svc = services.get(name)
+        assert svc is not None, f"Missing observability service '{name}' in docker-compose.yml"
+        assert "observability" in svc.get("profiles", []), (
+            f"Service '{name}' must belong to profiles: ['observability']"
+        )
+        image = str(svc.get("image", ""))
+        assert ":" in image and not image.endswith(":latest"), (
+            f"Service '{name}' must use a pinned non-latest image tag, got '{image}'"
+        )
+        assert svc.get("mem_limit"), f"Service '{name}' must declare an explicit mem_limit"
+        assert svc.get("healthcheck"), f"Service '{name}' must declare a healthcheck"
+
+
+def test_compose_restricts_docker_sock_readonly_strictly_to_alloy() -> None:
+    """Assert /var/run/docker.sock is mounted read-only exclusively on alloy."""
+    compose_data = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
+    services = compose_data.get("services", {})
+
+    for name, svc in services.items():
+        volumes = [str(v) for v in svc.get("volumes", [])]
+        docker_sock_mounts = [v for v in volumes if "/var/run/docker.sock" in v]
+        if name == "alloy":
+            assert docker_sock_mounts == ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+        else:
+            assert not docker_sock_mounts, (
+                f"Service '{name}' must not mount /var/run/docker.sock: {docker_sock_mounts}"
+            )
+
+
+def test_compose_wires_otlp_single_dash_and_grafana_env_auth_without_hardcoded_password() -> None:
+    """Assert OTLP single-dash interpolation on api/ingestion and mandatory Grafana auth via env."""
+    compose_data = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
+    services = compose_data.get("services", {})
+
+    for svc_name in ("api", "ingestion"):
+        env_list = [str(item) for item in services[svc_name].get("environment", [])]
+        assert (
+            "OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT-http://alloy:4317}"
+            in env_list
+        )
+
+    grafana_env = [str(item) for item in services["grafana"].get("environment", [])]
+    assert "GF_AUTH_ANONYMOUS_ENABLED=false" in grafana_env
+    assert "GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}" in grafana_env
+    assert "GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-}" in grafana_env
+
+    env_example = (ROOT / ".env.example").read_text(encoding="utf-8")
+    for key in ("OTEL_EXPORTER_OTLP_ENDPOINT=", "GRAFANA_ADMIN_USER=", "GRAFANA_ADMIN_PASSWORD="):
+        assert key in env_example, f".env.example missing required observability key '{key}'"

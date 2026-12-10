@@ -76,6 +76,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             token_validator=token_validator,
             retriever=retriever,
             generator=generator,
+            tracer=telemetry_manager.tracer,
         )
 
         yield

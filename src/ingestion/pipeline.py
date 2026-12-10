@@ -39,6 +39,8 @@ def run_ingestion_pipeline(
         telemetry = TelemetryManager(
             service_name=config.otel_service_name,
             log_level=config.log_level,
+            otlp_endpoint=config.otel_exporter_otlp_endpoint,
+            export_timeout_seconds=config.otel_export_timeout_seconds,
         )
 
     manifest_path = Path(config.rag_manifest_path)

@@ -1,0 +1,37 @@
+groups:
+  - name: rag_operational_alerts
+    interval: 15s
+    rules:
+      - alert: QueryApiHigh5xxErrorRate
+        expr: >-
+          (sum(rate(api_query_errors_total{status_code=~"5.."}[5m])) or vector(0))
+          / clamp_min(sum(rate(api_query_requests_total[5m])), 1e-9) > 0.05
+          and sum(rate(api_query_requests_total[5m])) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Query API HTTP 5xx error rate exceeds 5%"
+          description: "Sustained HTTP 5xx error ratio above 5% over 5m window for at least 2 minutes."
+
+      - alert: QueryApiHighP95Latency
+        expr: >-
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(api_query_duration_milliseconds_bucket[5m]))
+          ) > 5000
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Query API P95 latency exceeds 5 seconds"
+          description: "P95 latency for /query exceeded 5000ms (50% of timeout budget) for at least 2 minutes."
+
+      - alert: ObservabilityOrInfraTargetDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Scraped operational or infrastructure target is down"
+          description: "Prometheus target {{ $labels.job }} ({{ $labels.instance }}) has been unreachable for 1 minute."

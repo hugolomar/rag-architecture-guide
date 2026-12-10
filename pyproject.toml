@@ -7,6 +7,7 @@ dependencies = [
     "fastembed>=0.4",
     "litellm>=1.50",
     "opentelemetry-api>=1.28",
+    "opentelemetry-exporter-otlp-proto-grpc>=1.28",
     "opentelemetry-sdk>=1.28",
     "pydantic>=2.0",
     "pydantic-settings>=2.0",
@@ -69,7 +70,7 @@ warn_return_any = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["fastembed.*", "frontmatter.*", "yaml.*", "testcontainers.*"]
+module = ["fastembed.*", "frontmatter.*", "grpc.*", "yaml.*", "testcontainers.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

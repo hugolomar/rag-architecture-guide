@@ -38,12 +38,19 @@ class IngestionConfig(SharedVectorSettings):
         validation_alias=AliasChoices("EMBEDDING_BATCH_SIZE", "embedding_batch_size"),
     )
     otel_exporter_otlp_endpoint: str = Field(
-        default="http://localhost:4318",
-        description="OpenTelemetry OTLP HTTP receiver endpoint.",
+        default="",
+        description="OpenTelemetry OTLP gRPC receiver endpoint (empty disables network export).",
         validation_alias=AliasChoices("OTEL_EXPORTER_OTLP_ENDPOINT", "otel_exporter_otlp_endpoint"),
     )
     otel_service_name: str = Field(
         default="rag-ingestion",
-        description="Service name reported in OpenTelemetry traces and metrics.",
+        description="Service name reported in OpenTelemetry traces, metrics, and logs.",
         validation_alias=AliasChoices("OTEL_SERVICE_NAME", "otel_service_name"),
+    )
+    otel_export_timeout_seconds: float = Field(
+        default=2.0,
+        ge=0.1,
+        le=10.0,
+        description="Bounded timeout in seconds for OTLP export and shutdown flush.",
+        validation_alias=AliasChoices("OTEL_EXPORT_TIMEOUT_SECONDS", "otel_export_timeout_seconds"),
     )
