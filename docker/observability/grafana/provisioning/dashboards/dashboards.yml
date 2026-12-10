@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: rag-operational
+    orgId: 1
+    folder: RAG Operational
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

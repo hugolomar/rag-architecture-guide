@@ -235,3 +235,118 @@ def test_orchestrator_denies_access_without_calling_retriever() -> None:
     assert result.behavior == BehaviorEnum.DENY_ACCESS
     assert result.citations == []
     assert retriever.last_caller_groups is None
+
+
+# ==========================================
+# ORCHESTRATOR STAGE SPANS & DATA HYGIENE
+# ==========================================
+
+
+def test_orchestrator_emits_metadata_only_stage_child_spans() -> None:
+    """Verify orchestrator emits correlated child spans without query text, tokens, or chunk bodies."""
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from src.orchestration.query_orchestrator import QueryOrchestrator
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    tracer = provider.get_tracer("test-orchestrator")
+
+    secret_query = "Confidential user question about executive bonus 2026"
+    secret_chunk_text = "Restricted body text that must never enter spans."
+    chunk = RetrievedChunk(
+        chunk_id="DOC-ENG-001#c0",
+        doc_id="DOC-ENG-001",
+        text=secret_chunk_text,
+        score=0.95,
+        allowed_groups=[IdPGroup.ENGINEERING_CORE],
+        status=LifecycleStatus.CURRENT,
+        department=Department.ENGINEERING,
+        classification=Classification.INTERNAL,
+    )
+
+    orchestrator = QueryOrchestrator(
+        token_validator=StubTokenValidator(),
+        retriever=StubRetrievalPort(chunks=[chunk]),
+        generator=StubGenerationPort(default_behavior=BehaviorEnum.GROUND_ANSWER),
+        tracer=tracer,
+    )
+
+    with tracer.start_as_current_span("api.query", record_exception=False) as root_span:
+        orchestrator.execute(
+            query=secret_query,
+            bearer_token="Bearer super-secret-jwt-token-xyz",
+            top_k=3,
+        )
+        root_trace_id = root_span.get_span_context().trace_id
+
+    finished = exporter.get_finished_spans()
+    span_by_name = {s.name: s for s in finished}
+    assert {
+        "api.query",
+        "query.identity_validation",
+        "query.retrieval",
+        "query.generation",
+    }.issubset(span_by_name.keys())
+
+    for stage_name in ("query.identity_validation", "query.retrieval", "query.generation"):
+        child = span_by_name[stage_name]
+        assert child.context is not None
+        assert child.context.trace_id == root_trace_id
+        serialized_attrs = str(dict(child.attributes or {}))
+        assert secret_query not in serialized_attrs
+        assert secret_chunk_text not in serialized_attrs
+        assert "super-secret-jwt-token-xyz" not in serialized_attrs
+
+    assert (span_by_name["query.retrieval"].attributes or {})["doc_ids"] == ("DOC-ENG-001",)
+    assert (span_by_name["query.generation"].attributes or {})["behavior"] == "ground_answer"
+    provider.shutdown()
+
+
+def test_orchestrator_marks_failing_child_span_error_without_leaking_secrets() -> None:
+    """Verify failing child span sets ERROR status without recording raw exception secrets."""
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from opentelemetry.trace import StatusCode
+
+    from src.domain.exceptions import RetrievalProviderError
+    from src.orchestration.query_orchestrator import QueryOrchestrator
+
+    class FailingRetriever(RetrievalPort):
+        def retrieve(
+            self,
+            query: str,
+            caller_groups: set[IdPGroup],
+            top_k: int = 3,
+        ) -> list[RetrievedChunk]:
+            _ = (query, caller_groups, top_k)
+            raise RetrievalProviderError("Qdrant down with api_key=secret-qdrant-999")
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    tracer = provider.get_tracer("test-orchestrator-err")
+
+    orchestrator = QueryOrchestrator(
+        token_validator=StubTokenValidator(),
+        retriever=FailingRetriever(),
+        generator=StubGenerationPort(),
+        tracer=tracer,
+    )
+
+    with tracer.start_as_current_span("api.query", record_exception=False):
+        with pytest.raises(RetrievalProviderError, match="Qdrant down"):
+            orchestrator.execute(
+                query="Any query",
+                bearer_token="Bearer valid.token",
+            )
+
+    span_by_name = {s.name: s for s in exporter.get_finished_spans()}
+    ret_span = span_by_name["query.retrieval"]
+    assert ret_span.status.status_code == StatusCode.ERROR
+    assert ret_span.events == ()
+    provider.shutdown()

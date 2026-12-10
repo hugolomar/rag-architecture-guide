@@ -80,6 +80,7 @@ def build_telemetry_manager(settings: APISettings) -> TelemetryManager:
         service_name=settings.otel_service_name,
         log_level=settings.log_level,
         otlp_endpoint=settings.otel_exporter_otlp_endpoint,
+        export_timeout_seconds=settings.otel_export_timeout_seconds,
     )
 
 
@@ -159,6 +160,7 @@ def get_orchestrator(
     token_validator: Annotated[TokenValidatorPort, Depends(get_token_validator)],
     retriever: Annotated[RetrievalPort, Depends(get_retriever)],
     generator: Annotated[GenerationPort, Depends(get_generator)],
+    telemetry_manager: Annotated[TelemetryManager, Depends(get_telemetry_manager)],
 ) -> QueryOrchestrator:
     """Wire or retrieve the central application query orchestrator."""
     orchestrator: QueryOrchestrator | None = getattr(request.app.state, "orchestrator", None)
@@ -167,6 +169,7 @@ def get_orchestrator(
             token_validator=token_validator,
             retriever=retriever,
             generator=generator,
+            tracer=telemetry_manager.tracer,
         )
         request.app.state.orchestrator = orchestrator
     return orchestrator

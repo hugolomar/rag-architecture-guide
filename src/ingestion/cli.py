@@ -26,6 +26,8 @@ def main() -> int:
     telemetry = TelemetryManager(
         service_name=config.otel_service_name,
         log_level=config.log_level,
+        otlp_endpoint=config.otel_exporter_otlp_endpoint,
+        export_timeout_seconds=config.otel_export_timeout_seconds,
     )
 
     exit_code = 0

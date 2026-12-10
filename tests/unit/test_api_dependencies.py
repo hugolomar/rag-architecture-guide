@@ -47,28 +47,32 @@ def test_api_settings_reads_log_level_and_otel_env_vars(
 ) -> None:
     """Verify APISettings reads LOG_LEVEL and standard OpenTelemetry environment variables."""
     monkeypatch.setenv("LOG_LEVEL", "DEBUG")
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel:4318")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://alloy:4317")
     monkeypatch.setenv("OTEL_SERVICE_NAME", "custom-api-service")
+    monkeypatch.setenv("OTEL_EXPORT_TIMEOUT_SECONDS", "3.5")
 
     settings = APISettings(_env_file=None)
 
     assert settings.log_level == "DEBUG"
-    assert settings.otel_exporter_otlp_endpoint == "http://otel:4318"
+    assert settings.otel_exporter_otlp_endpoint == "http://alloy:4317"
     assert settings.otel_service_name == "custom-api-service"
+    assert settings.otel_export_timeout_seconds == 3.5
 
 
 def test_build_telemetry_manager_wires_otlp_endpoint() -> None:
-    """Verify build_telemetry_manager forwards OTLP endpoint and service name from settings."""
+    """Verify build_telemetry_manager forwards OTLP endpoint, timeout, and service name."""
     settings = APISettings(
         _env_file=None,
-        otel_exporter_otlp_endpoint="http://otel-collector:4317",
+        otel_exporter_otlp_endpoint="http://alloy:4317",
         otel_service_name="custom-query-api",
+        otel_export_timeout_seconds=0.5,
     )
 
     manager = build_telemetry_manager(settings)
     try:
         assert manager.service_name == "custom-query-api"
-        assert manager.otlp_endpoint == "http://otel-collector:4317"
+        assert manager.otlp_endpoint == "http://alloy:4317"
+        assert manager.export_timeout_seconds == 0.5
     finally:
         manager.flush_and_shutdown()
 
@@ -95,19 +99,26 @@ def test_dependency_fallbacks_cache_singletons_on_app_state() -> None:
     g2 = get_generator(request=request, settings=settings)
     assert g1 is g2
 
+    from src.api.dependencies import get_telemetry_manager
+
+    t1 = get_telemetry_manager(request=request, settings=settings)
     o1 = get_orchestrator(
         request=request,
         token_validator=v1,
         retriever=r1,
         generator=g1,
+        telemetry_manager=t1,
     )
     o2 = get_orchestrator(
         request=request,
         token_validator=v1,
         retriever=r1,
         generator=g1,
+        telemetry_manager=t1,
     )
     assert o1 is o2
+    assert o1._tracer is t1.tracer
+    t1.flush_and_shutdown()
 
 
 def test_query_timeout_detail_reflects_configured_budget() -> None:

@@ -54,7 +54,9 @@ Copy `.env.example` to `.env` (gitignored) and set `GEMINI_API_KEY`, `KEYCLOAK_A
 cp .env.example .env
 # Edit .env with your Google AI Studio GEMINI_API_KEY and local Keycloak dev passwords
 
-# Start Qdrant, Keycloak (auto-importing enterprise realm), batch ingestion, and Query API
+# Start Qdrant, Keycloak (auto-importing enterprise realm), and Query API.
+# Runs initial batch ingestion automatically when Qdrant has no indexed points;
+# subsequent starts reuse the persisted volume (pass --ingest to force re-indexing).
 bash scripts/up.sh
 ```
 

@@ -26,6 +26,7 @@ class _CliDeps:
 
     qdrant_client_cls: MagicMock
     storage_cls: MagicMock
+    telemetry_cls: MagicMock
     telemetry: MagicMock
     run_pipeline: MagicMock
 
@@ -54,14 +55,27 @@ def cli_deps(monkeypatch: pytest.MonkeyPatch) -> Iterator[_CliDeps]:
         yield _CliDeps(
             qdrant_client_cls=qdrant_client_cls,
             storage_cls=storage_cls,
+            telemetry_cls=telemetry_cls,
             telemetry=telemetry,
             run_pipeline=run_pipeline,
         )
 
 
-def test_cli_main_success_returns_exit_code_0(cli_deps: _CliDeps) -> None:
-    """Verify a clean run wires Qdrant and returns 0."""
+def test_cli_main_success_returns_exit_code_0(
+    cli_deps: _CliDeps,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify a clean run wires Qdrant and OTLP telemetry settings and returns 0."""
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://alloy:4317")
+    monkeypatch.setenv("OTEL_EXPORT_TIMEOUT_SECONDS", "1.5")
+
     assert main() == 0
+    cli_deps.telemetry_cls.assert_called_once_with(
+        service_name="rag-ingestion",
+        log_level="INFO",
+        otlp_endpoint="http://alloy:4317",
+        export_timeout_seconds=1.5,
+    )
     cli_deps.qdrant_client_cls.assert_called_once_with(host="qdrant", port=6333, timeout=120)
     cli_deps.storage_cls.assert_called_once_with(
         client=cli_deps.qdrant_client_cls.return_value,

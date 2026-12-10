@@ -116,6 +116,18 @@ def test_json_log_formatter_scrubs_secrets_in_formatted_output() -> None:
             "Header Authorization: token my_auth_token_value",
             "my_auth_token_value",
         ),
+        (
+            "Upstream URL https://generativelanguage.googleapis.com/v1?key=AIzaSySecretKey999&alt=json",
+            "AIzaSySecretKey999",
+        ),
+        (
+            "Upstream header x-api-key: gcp-secret-header-456 rejected",
+            "gcp-secret-header-456",
+        ),
+        (
+            "Header Authorization: Basic dXNlcjpwYXNz failed",
+            "dXNlcjpwYXNz",
+        ),
     ],
 )
 def test_telemetry_hygiene_masks_sensitive_data(raw_message: str, sensitive_token: str) -> None:
@@ -144,12 +156,53 @@ def test_telemetry_manager_accepts_explicit_run_id() -> None:
 
 
 def test_telemetry_manager_starts_stage_span_with_attributes() -> None:
-    """Verify that stage spans are prefixed with 'ingestion.' and contain run_id and stage attributes."""
+    """Verify stage spans share a single root trace_id, prefix with 'ingestion.', and correlate logs."""
     mgr = TelemetryManager(service_name="rag-ingestion-test", run_id="run-span-001")
-    span = mgr.start_stage_span("manifest_validation")
+    with mgr.start_stage_span("run") as root_span:
+        assert root_span.is_recording()
+        with mgr.start_stage_span("manifest_validation") as child_span:
+            assert child_span.is_recording()
+            assert child_span.get_span_context().trace_id == root_span.get_span_context().trace_id
+            assert getattr(child_span, "name", "") == "ingestion.manifest_validation"
+            attrs = getattr(child_span, "attributes", {})
+            assert attrs["run_id"] == "run-span-001"
+            assert attrs["stage"] == "manifest_validation"
+    mgr.flush_and_shutdown()
 
-    assert span.is_recording()
-    span.end()
+
+def test_telemetry_manager_log_enriches_active_span_and_scrubs_otlp_payload(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify active span trace/span IDs attach to logs and secrets are scrubbed before OTLP export."""
+    from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
+
+    mgr = TelemetryManager(service_name="rag-ingestion-test", run_id="run-otlp-001")
+    exporter = InMemoryLogRecordExporter()  # type: ignore[no-untyped-call]  # OTel SDK constructor lacks type annotations
+    mgr.logger_provider.add_log_record_processor(SimpleLogRecordProcessor(exporter))
+
+    with mgr.start_stage_span("storage.upsert") as span:
+        expected_trace_id = format(span.get_span_context().trace_id, "032x")
+        expected_span_id = format(span.get_span_context().span_id, "016x")
+        mgr.log(
+            "ERROR",
+            "Request failed for https://api.example.com?key=secret-url-key-777 with Bearer raw-tok-888",
+            stage="storage",
+        )
+
+    captured = capsys.readouterr()
+    stdout_record = json.loads(captured.out.strip().splitlines()[-1])
+    assert stdout_record["trace_id"] == expected_trace_id
+    assert stdout_record["span_id"] == expected_span_id
+    assert "secret-url-key-777" not in stdout_record["message"]
+    assert "raw-tok-888" not in stdout_record["message"]
+
+    exported_logs = exporter.get_finished_logs()
+    assert len(exported_logs) == 1
+    otlp_body = str(exported_logs[0].log_record.body)
+    assert expected_trace_id in otlp_body
+    assert "secret-url-key-777" not in otlp_body
+    assert "raw-tok-888" not in otlp_body
+    assert "[REDACTED]" in otlp_body
     mgr.flush_and_shutdown()
 
 
@@ -165,12 +218,12 @@ def test_telemetry_manager_flush_and_shutdown_lifecycle() -> None:
 
 
 def test_telemetry_manager_records_query_red_metrics() -> None:
-    """Verify TelemetryManager records API request, error, and latency RED metrics."""
+    """Verify TelemetryManager records API request, error, and duration RED metric deltas."""
     mgr = TelemetryManager(
         service_name="rag-query-api-test",
-        otlp_endpoint="http://localhost:4317",
+        otlp_endpoint="",
     )
-    assert mgr.otlp_endpoint == "http://localhost:4317"
+    assert mgr.otlp_endpoint is None
 
     mgr.record_query_metrics(
         status_code=200,
@@ -187,17 +240,18 @@ def test_telemetry_manager_records_query_red_metrics() -> None:
 
     metrics_data = mgr.metric_reader.get_metrics_data()
     assert metrics_data is not None
-    metric_names = {
-        metric.name
-        for resource_metric in metrics_data.resource_metrics
-        for scope_metric in resource_metric.scope_metrics
-        for metric in scope_metric.metrics
-    }
-    assert {
-        "api.query.requests",
-        "api.query.errors",
-        "api.query.duration_ms",
-    }.issubset(metric_names)
+    metric_totals: dict[str, float] = {}
+    for resource_metric in metrics_data.resource_metrics:
+        for scope_metric in resource_metric.scope_metrics:
+            for metric in scope_metric.metrics:
+                total = 0.0
+                for point in getattr(metric.data, "data_points", []):
+                    total += float(getattr(point, "value", getattr(point, "count", 0.0)))
+                metric_totals[metric.name] = total
+
+    assert metric_totals["api.query.requests"] == 2.0
+    assert metric_totals["api.query.errors"] == 1.0
+    assert metric_totals["api.query.duration"] == 2.0
     mgr.flush_and_shutdown()
 
 
@@ -249,9 +303,54 @@ def test_build_otlp_processors_warns_when_otlp_exporter_fails(
 
     monkeypatch.setattr(importlib, "import_module", _fake_import)
 
-    span_proc, metric_reader = _build_otlp_processors("http://bad-endpoint:4317")
+    span_proc, metric_reader, log_proc = _build_otlp_processors("http://bad-endpoint:4317")
     captured = capsys.readouterr()
 
     assert span_proc is None
     assert metric_reader is None
+    assert log_proc is None
     assert "Warning:" in captured.err
+
+
+def test_flush_and_shutdown_warns_when_provider_flush_times_out(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify bounded flush timeout emits non-fatal stderr warning without raising."""
+    mgr = TelemetryManager(service_name="rag-timeout-test", export_timeout_seconds=0.5)
+    monkeypatch.setattr(mgr.tracer_provider, "force_flush", lambda timeout_millis=0: False)
+    monkeypatch.setattr(mgr.meter_provider, "force_flush", lambda timeout_millis=0: False)
+    monkeypatch.setattr(mgr.logger_provider, "force_flush", lambda timeout_millis=0: False)
+
+    mgr.flush_and_shutdown()
+    captured = capsys.readouterr()
+
+    assert mgr.is_shutdown is True
+    assert "Warning: Tracer flush timed out" in captured.err
+    assert "Warning: Meter flush timed out" in captured.err
+    assert "Warning: Logger flush timed out" in captured.err
+
+
+def test_start_stage_span_records_scrubbed_error_event_on_exception() -> None:
+    """Verify start_stage_span sets ERROR status and scrubs secrets in exception events."""
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from opentelemetry.trace import StatusCode
+
+    mgr = TelemetryManager(service_name="rag-stage-err-test", run_id="run-err-001")
+    exporter = InMemorySpanExporter()
+    mgr.tracer_provider.add_span_processor(SimpleSpanProcessor(exporter))
+
+    with pytest.raises(RuntimeError, match="Qdrant failure"):
+        with mgr.start_stage_span("storage.upsert"):
+            raise RuntimeError("Qdrant failure with Bearer tok-stage-999 and ?key=stage-key-111")
+
+    spans = exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert spans[0].status.status_code == StatusCode.ERROR
+    assert len(spans[0].events) == 1
+    msg = str((spans[0].events[0].attributes or {}).get("exception.message", ""))
+    assert "tok-stage-999" not in msg
+    assert "stage-key-111" not in msg
+    assert "[REDACTED]" in msg
+    mgr.flush_and_shutdown()

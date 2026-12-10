@@ -14,7 +14,7 @@ graph TD
     Ingest["Ingestion<br/>Python 3.14, offline<br/>Parses Markdown, merges governance, chunks, builds both vectors"]
     Qdrant[("Qdrant<br/>Dense and sparse vectors, governance payload<br/>Filters by allowed_groups and status")]
     Langfuse["Langfuse<br/>AI semantic traces and prompt governance"]
-    Observability["Observability platform<br/>Collector + Prometheus + Alertmanager + Loki + Tempo + Grafana"]
+    Observability["Observability platform<br/>Grafana Alloy + Prometheus + Alertmanager + Loki + Tempo + Grafana"]
   end
 
   Employee["Employee"]
