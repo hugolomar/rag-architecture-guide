@@ -7,6 +7,7 @@ Note 04 tracks ML and retrieval pipeline evolution (reranking, query rewriting, 
 1. Keeping Qdrant clean when previously indexed documents are archived, removed, or shortened during live re-ingestion.
 2. Separating prompt assembly and citation verification from concrete LLM gateway adapter code once prompt governance or multi-prompt orchestration is introduced.
 3. Adding automatic LLM provider/model fallback routing via `litellm.Router` once observability and multi-model evaluation are in place.
+4. Introducing a dedicated `src/application/` layer (`use_cases/`, `ports/`, `dtos/`) to separate application-level outbound ports and operational DTOs from pure business domain entities once multi-step orchestration scales.
 
 ---
 
@@ -64,3 +65,26 @@ Without a secondary model or failover policy, temporary provider instability or 
 - **Latency budget constraint:** total attempt time across primary and fallback must stay strictly within `APISettings.timeout_budget_seconds` (currently `10.0s`) so HTTP `504` guarantees from ADR 0007 remain intact.
 - **Governance & data-policy constraint (ADRs 0008–0009):** fallback models must be explicitly approved for the same data-handling posture as the primary provider (never silently fail over governed payloads to an unapproved provider), and every fallback event must be visible in operational/AI telemetry (`model_used`, `fallback_triggered`).
 - **When to trigger:** after operational + AI observability (`003`–`004`) and Phase 2 RAGAS evaluations are active so fallback rate, latency impact, and output quality can be measured against the primary model.
+
+---
+
+## 4. Dedicated Application Layer (`src/application/{use_cases,ports,dtos}/`)
+
+### Current behavior
+The repository uses a pragmatic 3-layer hexagonal layout (`src/domain/`, `src/orchestration/` + `src/ingestion/`, `src/adapters/` + `src/api/`). All outbound behavioral ports (`src/domain/ports/*.py`) and their boundary Pydantic models (`VectorizedChunk`, `CallerContext`, `GovernedPromptTemplate`, `SemanticQueryTrace`) reside inside `src/domain/`, enforced by `.importlinter` (`domain-isolation`, `orchestration-isolation`, `adapters-isolation`).
+
+### Current limitation
+While `src/domain/ports/` is a standard, valid 3-layer hexagonal simplification for a small service with two primary workflows (ingestion and query), it conflates two distinct concepts inside `src/domain/`:
+1. **Pure business domain entities & rules:** canonical documents, RBAC access catalogs (`enums.py`), lifecycle prioritization, and citation/behavior governance (`governance.py`).
+2. **Application-level outbound ports & operational boundary DTOs:** vectorization/storage seams, prompt registry lookup contracts, and semantic AI trace payloads (`ai_traces.py`), which belong conceptually to the application/use-case boundary rather than core business domain modeling.
+
+In `001` and `002`, this 3-layer layout caused zero friction because every port (`storage`, `embeddings`, `identity`, `retrieval`, `generation`) operated directly on core RAG concepts (`GovernedChunk`, `RetrievedChunk`, `GenerationResult`). In `004`, introducing the first purely cross-cutting analytical port (`AIObservabilityPort` / `SemanticQueryTrace`) is the exact point where the 3-layer simplification begins to show its seam.
+
+### Candidate approach & when to trigger
+- **Extract an explicit `src/application/` layer** in a dedicated structural refactor (no mixed feature changes):
+  - `src/domain/`: strictly pure business entities, value objects, business catalogs (`enums.py`), and domain governance rules (`governance.py`), with zero port or telemetry/trace DTOs.
+  - `src/application/use_cases/`: `QueryOrchestrator`, `IngestionPipeline`, and future multi-stage RAG workflows.
+  - `src/application/ports/`: all `abc.ABC` behavioral ports (`RetrievalPort`, `GenerationPort`, `PromptRegistryPort`, `AIObservabilityPort`, etc.).
+  - `src/application/dtos/`: application-boundary payloads such as `SemanticQueryTrace`, commands, and execution records.
+  - Update `.importlinter` (`api`/`adapters` → `application` → `domain`), Constitution Article 2 references, and architectural contract tests in the same atomic PR.
+- **When to trigger:** revisit before or during **`006` (Pipeline Evolution: Reranking, Query Rewriting, CRAG — Note 04)** if multiple distinct use cases, intermediate workflow DTOs, and additional outbound ports (reranker, query rewriter, evaluator) make the single `src/domain/` package noticeably crowded.
