@@ -17,7 +17,14 @@ from src.domain.exceptions import AuthenticationError
 from src.domain.ports.generation import GenerationPort
 from src.domain.ports.identity import TokenValidatorPort
 from src.domain.ports.retrieval import RetrievalPort
-from src.domain.queries import CallerContext, Citation, GenerationResult, RetrievedChunk
+from src.domain.prompts import AssembledPrompt
+from src.domain.queries import (
+    CallerContext,
+    GatewaySynthesisResult,
+    ModelCompletionStatus,
+    ModelInvocationMetadata,
+    RetrievedChunk,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -61,27 +68,35 @@ class StubRetrievalPort(RetrievalPort):
 
 
 class StubGenerationPort(GenerationPort):
-    """Stub generation returning controlled answers and behaviors."""
+    """Stub generation returning controlled raw synthesis and behaviors."""
 
     def __init__(self, default_behavior: BehaviorEnum = BehaviorEnum.GROUND_ANSWER) -> None:
         self.default_behavior = default_behavior
 
     def generate(
         self,
-        query: str,
-        context: list[RetrievedChunk],
+        prompt: AssembledPrompt,
         user_id: str,
-    ) -> GenerationResult:
-        if not context:
-            return GenerationResult(
+    ) -> GatewaySynthesisResult:
+        _ = user_id
+        invocation = ModelInvocationMetadata(
+            provider="mock",
+            model_id="mock",
+            latency_ms=1.0,
+            completion_status=ModelCompletionStatus.SUCCESS,
+        )
+        if not prompt.context:
+            return GatewaySynthesisResult(
                 answer="No relevant evidence found.",
                 behavior=BehaviorEnum.ABSTAIN,
-                citations=[],
+                cited_chunk_ids=[],
+                invocation=invocation,
             )
-        return GenerationResult(
+        return GatewaySynthesisResult(
             answer="Grounded synthesis based on evidence.",
             behavior=self.default_behavior,
-            citations=[Citation(doc_id=c.doc_id, chunk_id=c.chunk_id) for c in context],
+            cited_chunk_ids=[c.chunk_id for c in prompt.context],
+            invocation=invocation,
         )
 
 
@@ -349,4 +364,234 @@ def test_orchestrator_marks_failing_child_span_error_without_leaking_secrets() -
     ret_span = span_by_name["query.retrieval"]
     assert ret_span.status.status_code == StatusCode.ERROR
     assert ret_span.events == ()
+    provider.shutdown()
+
+
+# ==========================================
+# SEMANTIC AI TRACE EMISSION
+# ==========================================
+
+
+def test_orchestrator_emits_semantic_trace_for_grounded_and_clarify_outcomes() -> None:
+    """Orchestrator emits correlated SemanticQueryTrace with chunk-omitted user prompt."""
+    from src.domain.ai_traces import SemanticQueryTrace
+    from src.domain.ports.ai_observability import AIObservabilityPort
+    from src.orchestration.query_orchestrator import QueryOrchestrator
+
+    recorded: list[SemanticQueryTrace] = []
+
+    class _Recorder(AIObservabilityPort):
+        def record_query_trace(self, trace_payload: SemanticQueryTrace) -> None:
+            recorded.append(trace_payload)
+
+        def flush_and_shutdown(self) -> None:
+            return None
+
+    chunk = RetrievedChunk(
+        chunk_id="DOC-ENG-001#c0",
+        doc_id="DOC-ENG-001",
+        text="Secret internal deployment details.",
+        score=0.95,
+        allowed_groups=[IdPGroup.ENGINEERING_CORE],
+        status=LifecycleStatus.CURRENT,
+        department=Department.ENGINEERING,
+        classification=Classification.INTERNAL,
+    )
+
+    for expected_behavior in (BehaviorEnum.GROUND_ANSWER, BehaviorEnum.CLARIFY):
+        recorded.clear()
+        orchestrator = QueryOrchestrator(
+            token_validator=StubTokenValidator(),
+            retriever=StubRetrievalPort(chunks=[chunk]),
+            generator=StubGenerationPort(default_behavior=expected_behavior),
+            ai_observer=_Recorder(),
+        )
+        orchestrator.execute_with_context(
+            query="How is deployment configured?",
+            bearer_token="Bearer valid",
+            trace_id="0123456789abcdef0123456789abcdef",
+            request_id="req-999",
+        )
+        assert len(recorded) == 1
+        trace_item = recorded[0]
+        assert trace_item.trace_id == "0123456789abcdef0123456789abcdef"
+        assert trace_item.request_id == "req-999"
+        assert trace_item.behavior == expected_behavior
+        assert trace_item.model_invocation.completion_status == ModelCompletionStatus.SUCCESS
+        assert trace_item.assembled_user_prompt is not None
+        assert "Secret internal deployment details" not in trace_item.assembled_user_prompt
+        assert "[CHUNK_TEXT_OMITTED]" in trace_item.assembled_user_prompt
+
+
+def test_orchestrator_emits_semantic_trace_for_deny_access_and_pre_synthesis_abstain() -> None:
+    """Early deny_access and empty-retrieval abstain emit traces with SKIPPED model status."""
+    from src.domain.ai_traces import SemanticQueryTrace
+    from src.domain.ports.ai_observability import AIObservabilityPort
+    from src.orchestration.query_orchestrator import QueryOrchestrator
+
+    recorded: list[SemanticQueryTrace] = []
+
+    class _Recorder(AIObservabilityPort):
+        def record_query_trace(self, trace_payload: SemanticQueryTrace) -> None:
+            recorded.append(trace_payload)
+
+        def flush_and_shutdown(self) -> None:
+            return None
+
+    # 1. deny_access
+    deny_orch = QueryOrchestrator(
+        token_validator=StubTokenValidator(context=CallerContext(user_id="guest-1", groups=set())),
+        retriever=StubRetrievalPort(),
+        generator=StubGenerationPort(),
+        ai_observer=_Recorder(),
+    )
+    deny_orch.execute_with_context(
+        query="Restricted?",
+        bearer_token="Bearer valid",
+        trace_id="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        request_id="req-deny",
+    )
+    assert recorded[0].behavior == BehaviorEnum.DENY_ACCESS
+    assert recorded[0].model_invocation.completion_status == ModelCompletionStatus.SKIPPED
+    assert recorded[0].prompt_metadata is None
+
+    # 2. pre-synthesis abstain
+    abstain_orch = QueryOrchestrator(
+        token_validator=StubTokenValidator(),
+        retriever=StubRetrievalPort(chunks=[]),
+        generator=StubGenerationPort(),
+        ai_observer=_Recorder(),
+    )
+    abstain_orch.execute_with_context(
+        query="Unknown?",
+        bearer_token="Bearer valid",
+        trace_id="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        request_id="req-abstain",
+    )
+    assert recorded[1].behavior == BehaviorEnum.ABSTAIN
+    assert recorded[1].model_invocation.completion_status == ModelCompletionStatus.SKIPPED
+
+
+@pytest.mark.parametrize(
+    ("exc_cls", "expected_status"),
+    [
+        (TimeoutError, ModelCompletionStatus.TIMEOUT),
+        ("GenerationProviderError", ModelCompletionStatus.PROVIDER_ERROR),
+    ],
+)
+def test_orchestrator_emits_trace_on_generation_failure_and_reraises(
+    exc_cls: object,
+    expected_status: ModelCompletionStatus,
+) -> None:
+    """Generation TimeoutError and GenerationProviderError still record semantic trace before re-raising."""
+    from src.domain.ai_traces import SemanticQueryTrace
+    from src.domain.exceptions import GenerationProviderError
+    from src.domain.ports.ai_observability import AIObservabilityPort
+    from src.orchestration.query_orchestrator import QueryOrchestrator
+
+    target_exc = GenerationProviderError if exc_cls == "GenerationProviderError" else TimeoutError
+    recorded: list[SemanticQueryTrace] = []
+
+    class _Recorder(AIObservabilityPort):
+        def record_query_trace(self, trace_payload: SemanticQueryTrace) -> None:
+            recorded.append(trace_payload)
+
+        def flush_and_shutdown(self) -> None:
+            return None
+
+    class _FailingGen(GenerationPort):
+        def generate(self, prompt: AssembledPrompt, user_id: str) -> GatewaySynthesisResult:
+            _ = (prompt, user_id)
+            raise target_exc("gateway failure")
+
+    chunk = RetrievedChunk(
+        chunk_id="DOC-ENG-001#c0",
+        doc_id="DOC-ENG-001",
+        text="Body",
+        score=0.9,
+        allowed_groups=[IdPGroup.ENGINEERING_CORE],
+        status=LifecycleStatus.CURRENT,
+        department=Department.ENGINEERING,
+        classification=Classification.INTERNAL,
+    )
+    orch = QueryOrchestrator(
+        token_validator=StubTokenValidator(),
+        retriever=StubRetrievalPort(chunks=[chunk]),
+        generator=_FailingGen(),
+        ai_observer=_Recorder(),
+    )
+    with pytest.raises(target_exc, match="gateway failure"):
+        orch.execute_with_context(
+            query="Question?",
+            bearer_token="Bearer valid",
+            trace_id="cccccccccccccccccccccccccccccccc",
+            request_id="req-err",
+        )
+    assert len(recorded) == 1
+    assert recorded[0].model_invocation.completion_status == expected_status
+
+
+def test_orchestrator_resolves_governed_prompt_and_emits_clean_prompt_span() -> None:
+    """Orchestrator calls PromptRegistryPort and emits query.prompt_resolution without text leaks."""
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from src.domain.ports.prompt_registry import PromptRegistryPort
+    from src.domain.prompts import GovernedPromptTemplate, PromptSource, PromptStage
+    from src.orchestration.query_orchestrator import QueryOrchestrator
+
+    class _StubPromptRegistry(PromptRegistryPort):
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, PromptStage]] = []
+
+        def resolve_prompt(self, name: str, stage: PromptStage) -> GovernedPromptTemplate:
+            self.calls.append((name, stage))
+            return GovernedPromptTemplate(
+                name=name,
+                version=5,
+                stage=stage,
+                source=PromptSource.REMOTE,
+                system_template="Remote system v5",
+                user_template="Q: {{query}}\nE: {{evidence}}",
+            )
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    tracer = provider.get_tracer("test-prompt-span")
+
+    registry = _StubPromptRegistry()
+    chunk = RetrievedChunk(
+        chunk_id="DOC-ENG-001#c0",
+        doc_id="DOC-ENG-001",
+        text="Internal chunk body.",
+        score=0.95,
+        allowed_groups=[IdPGroup.ENGINEERING_CORE],
+        status=LifecycleStatus.CURRENT,
+        department=Department.ENGINEERING,
+        classification=Classification.INTERNAL,
+    )
+    orch = QueryOrchestrator(
+        token_validator=StubTokenValidator(),
+        retriever=StubRetrievalPort(chunks=[chunk]),
+        generator=StubGenerationPort(),
+        tracer=tracer,
+        prompt_registry=registry,
+        prompt_name="rag-synthesis",
+        prompt_stage=PromptStage.STAGING,
+    )
+
+    orch.execute(query="Unique query phrase", bearer_token="Bearer valid")
+
+    assert registry.calls == [("rag-synthesis", PromptStage.STAGING)]
+    spans = {s.name: s for s in exporter.get_finished_spans()}
+    prompt_span = spans["query.prompt_resolution"]
+    attrs = dict(prompt_span.attributes or {})
+    assert attrs["prompt.name"] == "rag-synthesis"
+    assert attrs["prompt.stage"] == "staging"
+    assert attrs["prompt.source"] == "remote"
+    assert attrs["prompt.version"] == 5
+    assert "Unique query phrase" not in str(attrs)
+    assert "Remote system v5" not in str(attrs)
     provider.shutdown()

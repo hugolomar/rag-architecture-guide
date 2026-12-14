@@ -19,6 +19,7 @@ forbidden_modules =
     fastapi
     litellm
     jwt
+    langfuse
 
 [importlinter:contract:pipeline-isolation]
 name = Pipeline orchestration must not import concrete storage or embedding adapters
@@ -42,12 +43,14 @@ forbidden_modules =
     src.adapters.generation
     src.adapters.retrieval
     src.adapters.auth
+    src.adapters.ai_observability
     src.api
     src.config
     qdrant_client
     fastembed
     litellm
     jwt
+    langfuse
 
 [importlinter:contract:api-boundary-isolation]
 name = API routes and schemas must not import concrete infrastructure adapters directly
@@ -61,10 +64,22 @@ forbidden_modules =
     src.adapters.generation
     src.adapters.retrieval
     src.adapters.storage
+    src.adapters.ai_observability
     src.ingestion
     qdrant_client
     fastembed
     litellm
     jwt
+    langfuse
 ignore_imports =
     src.api.routes.query -> src.api.dependencies
+
+[importlinter:contract:adapters-isolation]
+name = Concrete adapters must not import orchestration, API, or ingestion layers
+type = forbidden
+source_modules =
+    src.adapters
+forbidden_modules =
+    src.orchestration
+    src.api
+    src.ingestion

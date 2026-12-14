@@ -308,6 +308,23 @@ class TelemetryManager:
             unit="ms",
         )
 
+        # AI Observability Client Health Metrics (non-sensitive)
+        self.ai_prompt_latency_histogram = self.meter.create_histogram(
+            name="ai_observability.prompt.latency",
+            description="Prompt resolution latency in milliseconds",
+            unit="ms",
+        )
+        self.ai_prompt_fallback_counter = self.meter.create_counter(
+            name="ai_observability.prompt.fallback",
+            description="Total prompt resolutions falling back to built-in local template",
+            unit="1",
+        )
+        self.ai_trace_export_errors_counter = self.meter.create_counter(
+            name="ai_observability.trace.export_errors",
+            description="Total non-fatal semantic AI trace export or flush errors",
+            unit="1",
+        )
+
         # Structured logger setup with pre-handler credential scrubbing
         resolved_level = getattr(logging, log_level.upper(), logging.INFO)
         self.logger = logging.getLogger(f"rag.{self.service_name}.{self.run_id}")
@@ -361,6 +378,39 @@ class TelemetryManager:
         self.query_duration_histogram.record(latency_ms, attrs)
         if status_code >= 400:
             self.query_errors_counter.add(1, attrs)
+
+    def record_prompt_resolution(
+        self,
+        *,
+        stage: str,
+        source: str,
+        latency_ms: float,
+        fallback_reason: str | None = None,
+        emit_warning: bool = False,
+    ) -> None:
+        """Record non-sensitive operational metrics and warnings for prompt resolution."""
+        self.ai_prompt_latency_histogram.record(
+            latency_ms,
+            {"stage": stage, "source": source},
+        )
+        if source == "fallback":
+            reason = fallback_reason or "unknown"
+            self.ai_prompt_fallback_counter.add(1, {"stage": stage, "reason": reason})
+            if emit_warning:
+                self.log(
+                    "WARNING",
+                    f"Prompt resolution fell back to local template (stage={stage}, reason={reason})",
+                    stage="ai_observability.fallback",
+                )
+
+    def record_trace_export_error(self, *, reason: str) -> None:
+        """Record non-fatal AI trace export or flush failure without sensitive payloads."""
+        self.ai_trace_export_errors_counter.add(1, {"reason": reason})
+        self.log(
+            "WARNING",
+            f"Semantic AI trace export degraded (reason={reason})",
+            stage="ai_observability.export",
+        )
 
     def log_audit(
         self,

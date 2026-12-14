@@ -160,3 +160,210 @@ def test_abstract_domain_ports_instantiation_prohibited() -> None:
 
     with pytest.raises(TypeError, match="Can't instantiate abstract class"):
         GenerationPort()  # type: ignore[abstract]
+
+
+# ==========================================
+# GATEWAY SYNTHESIS & INVOCATION MODELS
+# ==========================================
+
+
+def _build_invocation_payload(**overrides: object) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "provider": "gemini",
+        "model_id": "gemini/gemini-3.8-flash",
+        "latency_ms": 12.5,
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "total_tokens": 120,
+        "completion_status": "success",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_model_completion_status_is_closed_catalog() -> None:
+    """ModelCompletionStatus exposes exactly the four invocation outcomes."""
+    from src.domain.queries import ModelCompletionStatus
+
+    assert issubclass(ModelCompletionStatus, StrEnum)
+    assert {s.value for s in ModelCompletionStatus} == {
+        "success",
+        "skipped",
+        "timeout",
+        "provider_error",
+    }
+
+
+def test_model_invocation_metadata_accepts_missing_token_counts() -> None:
+    """Token counts are optional when the provider does not report usage."""
+    from src.domain.queries import ModelInvocationMetadata
+
+    meta = ModelInvocationMetadata.model_validate(
+        _build_invocation_payload(input_tokens=None, output_tokens=None, total_tokens=None)
+    )
+    assert meta.total_tokens is None
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("latency_ms", -0.1), ("input_tokens", -1), ("output_tokens", -1), ("total_tokens", -1)],
+)
+def test_model_invocation_metadata_rejects_negative_values(field: str, value: float) -> None:
+    """Latency and token counts cannot be negative."""
+    from src.domain.queries import ModelInvocationMetadata
+
+    with pytest.raises(ValidationError, match="greater than or equal to 0"):
+        ModelInvocationMetadata.model_validate(_build_invocation_payload(**{field: value}))
+
+
+def test_gateway_synthesis_result_rejects_deny_access() -> None:
+    """The model gateway can never emit deny_access."""
+    from src.domain.queries import GatewaySynthesisResult
+
+    with pytest.raises(ValidationError, match="behavior"):
+        GatewaySynthesisResult.model_validate(
+            {
+                "behavior": "deny_access",
+                "answer": "no",
+                "cited_chunk_ids": [],
+                "invocation": _build_invocation_payload(),
+            }
+        )
+
+
+def test_gateway_synthesis_result_forbids_extra_fields() -> None:
+    """Undeclared gateway fields fail loudly."""
+    from src.domain.queries import GatewaySynthesisResult
+
+    with pytest.raises(ValidationError, match="Extra inputs"):
+        GatewaySynthesisResult.model_validate(
+            {
+                "behavior": "ground_answer",
+                "answer": "yes",
+                "cited_chunk_ids": [],
+                "invocation": _build_invocation_payload(),
+                "diagnostics": {},
+            }
+        )
+
+
+def test_generation_result_shape_is_unchanged() -> None:
+    """GenerationResult still exposes only answer, behavior, and citations."""
+    from src.domain.queries import GenerationResult
+
+    assert set(GenerationResult.model_fields) == {"answer", "behavior", "citations"}
+
+
+# ==========================================
+# SEMANTIC AI TRACE MODELS
+# ==========================================
+
+
+def _build_chunk_trace_payload(**overrides: object) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "doc_id": "DOC-ENG-001",
+        "chunk_id": "DOC-ENG-001#c0",
+        "rank": 1,
+        "score": 0.9,
+        "status": "current",
+        "department": "Engineering",
+        "classification": "internal",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_retrieved_chunk_trace_item_has_no_text_field() -> None:
+    """Trace chunk items are identifier-only and reject any body text."""
+    from src.domain.ai_traces import RetrievedChunkTraceItem
+
+    assert "text" not in RetrievedChunkTraceItem.model_fields
+    with pytest.raises(ValidationError, match="Extra inputs"):
+        RetrievedChunkTraceItem.model_validate(_build_chunk_trace_payload(text="body"))
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "match"),
+    [
+        ("rank", 0, "greater than or equal to 1"),
+        ("doc_id", "bad-id", "pattern"),
+        ("chunk_id", "DOC-ENG-001", "pattern"),
+    ],
+)
+def test_retrieved_chunk_trace_item_rejects_invalid_values(
+    field: str, value: object, match: str
+) -> None:
+    """Rank and canonical identifiers are validated."""
+    from src.domain.ai_traces import RetrievedChunkTraceItem
+
+    with pytest.raises(ValidationError, match=match):
+        RetrievedChunkTraceItem.model_validate(_build_chunk_trace_payload(**{field: value}))
+
+
+def test_audit_decision_item_allows_missing_doc_id() -> None:
+    """Audit decisions may be stage-level and carry no document id."""
+    from src.domain.ai_traces import AuditDecisionItem
+
+    item = AuditDecisionItem(stage="query.identity_validation", reason="no_entitled_groups")
+    assert item.doc_id is None
+
+
+def test_query_rewrite_artifact_requires_non_empty_fields() -> None:
+    """Rewrite artifacts reject blank values."""
+    from src.domain.ai_traces import QueryRewriteArtifact
+
+    with pytest.raises(ValidationError, match="at least 1 character"):
+        QueryRewriteArtifact(original_query="", rewritten_query="x", strategy="s")
+
+
+def _build_trace_payload(**overrides: object) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "trace_id": "0123456789abcdef0123456789abcdef",
+        "request_id": "req-1",
+        "user_id": "user-1",
+        "query_text": "What is awslogs?",
+        "retrieved_chunks": [_build_chunk_trace_payload()],
+        "audit_events": [],
+        "model_invocation": _build_invocation_payload(),
+        "response_answer": "An answer",
+        "cited_chunk_ids": ["DOC-ENG-001#c0"],
+        "behavior": "ground_answer",
+        "total_latency_ms": 20.0,
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_semantic_query_trace_accepts_minimal_payload() -> None:
+    """A trace needs no rewrite artifact, prompt metadata, or prompts."""
+    from src.domain.ai_traces import SemanticQueryTrace
+
+    trace = SemanticQueryTrace.model_validate(_build_trace_payload())
+    assert trace.rewrite_artifact is None
+    assert trace.prompt_metadata is None
+    assert trace.assembled_user_prompt is None
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "match"),
+    [
+        ("trace_id", "XYZ", "pattern"),
+        ("total_latency_ms", -1.0, "greater than or equal to 0"),
+        ("behavior", "unknown", "behavior"),
+    ],
+)
+def test_semantic_query_trace_rejects_invalid_values(field: str, value: object, match: str) -> None:
+    """Trace correlation ids, latency, and behavior are validated."""
+    from src.domain.ai_traces import SemanticQueryTrace
+
+    with pytest.raises(ValidationError, match=match):
+        SemanticQueryTrace.model_validate(_build_trace_payload(**{field: value}))
+
+
+def test_semantic_query_trace_is_frozen() -> None:
+    """Trace payloads are immutable once built."""
+    from src.domain.ai_traces import SemanticQueryTrace
+
+    trace = SemanticQueryTrace.model_validate(_build_trace_payload())
+    with pytest.raises(ValidationError, match="frozen"):
+        trace.user_id = "other"  # type: ignore[misc]  # frozen model

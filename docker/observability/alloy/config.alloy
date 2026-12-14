@@ -54,6 +54,8 @@ otelcol.exporter.otlphttp "loki" {
 
 // Infrastructure container stdout/stderr log discovery (allow-list only: qdrant and keycloak).
 // Application containers (api, ingestion) are excluded to avoid duplicating OTLP logs.
+// Langfuse containers (langfuse-web, langfuse-worker, and backing stores) are intentionally
+// excluded so AI-plane ingestion payloads or prompt fragments can never leak into Loki.
 discovery.docker "infra" {
   host = "unix:///var/run/docker.sock"
 }

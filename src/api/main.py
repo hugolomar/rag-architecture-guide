@@ -15,8 +15,10 @@ from src.adapters.generation.litellm_adapter import LiteLLMGenerationAdapter
 from src.adapters.telemetry.otel_emitter import TelemetryManager
 from src.api.config import APISettings
 from src.api.dependencies import (
+    build_ai_observer,
     build_embedder,
     build_generator,
+    build_prompt_registry,
     build_qdrant_client,
     build_retriever,
     build_telemetry_manager,
@@ -24,6 +26,8 @@ from src.api.dependencies import (
 )
 from src.api.routes import health, query
 from src.api.schemas import ErrorResponse
+from src.domain.ports.ai_observability import AIObservabilityPort
+from src.domain.ports.prompt_registry import PromptRegistryPort
 from src.orchestration.query_orchestrator import QueryOrchestrator
 
 _HTTP_ERROR_CODES: dict[int, str] = {
@@ -46,6 +50,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     if telemetry_manager is None or telemetry_manager.is_shutdown:
         telemetry_manager = build_telemetry_manager(settings)
         app.state.telemetry_manager = telemetry_manager
+
+    ai_observer: AIObservabilityPort | None = getattr(app.state, "ai_observer", None)
+    if ai_observer is None:
+        ai_observer = build_ai_observer(settings, telemetry_manager=telemetry_manager)
+        app.state.ai_observer = ai_observer
+
+    prompt_registry: PromptRegistryPort | None = getattr(app.state, "prompt_registry", None)
+    if prompt_registry is None:
+        prompt_registry = build_prompt_registry(settings, telemetry_manager=telemetry_manager)
+        app.state.prompt_registry = prompt_registry
 
     try:
         # Initialize singletons on startup to prevent per-request reloading
@@ -77,11 +91,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             retriever=retriever,
             generator=generator,
             tracer=telemetry_manager.tracer,
+            ai_observer=ai_observer,
+            prompt_registry=prompt_registry,
+            prompt_name=settings.langfuse_prompt_name,
+            prompt_stage=settings.langfuse_prompt_stage,
         )
 
         yield
     finally:
         # Guaranteed flush during server shutdown or unhandled startup/runtime faults
+        ai_observer.flush_and_shutdown()
         telemetry_manager.flush_and_shutdown()
 
 

@@ -1,30 +1,28 @@
-"""Abstract port for evidence-grounded generative answering."""
+"""Abstract port for model-gateway synthesis over an already assembled prompt."""
 
 from abc import ABC, abstractmethod
 
-from src.domain.queries import GenerationResult, RetrievedChunk
+from src.domain.prompts import AssembledPrompt
+from src.domain.queries import GatewaySynthesisResult
 
 
 class GenerationPort(ABC):
-    """Abstract behavioral port for evidence-grounded generation."""
+    """Abstract behavioral port for pure model-gateway synthesis transport."""
 
     @abstractmethod
-    def generate(
-        self,
-        query: str,
-        context: list[RetrievedChunk],
-        user_id: str,
-    ) -> GenerationResult:
-        """Synthesize answer strictly from retrieved context and classify behavior.
+    def generate(self, prompt: AssembledPrompt, user_id: str) -> GatewaySynthesisResult:
+        """Invoke the model gateway with an already assembled governed prompt.
 
-        Must isolate evidence within protective delimiters to prevent prompt injection.
+        Prompt selection, evidence delimiter assembly, and citation verification
+        are owned by the domain and orchestration layers. Implementations only
+        invoke the model, parse its structured payload, and report invocation
+        telemetry (latency and token usage).
 
         Args:
-            query: Natural language inquiry.
-            context: List of authorized evidence chunks retrieved for the query.
+            prompt: Assembled prompt carrying model-bound messages.
             user_id: Verified caller identifier for audit correlation.
 
         Returns:
-            GenerationResult containing answer text, governed behavior, and citations.
+            Raw synthesis with unverified citations and invocation metadata.
         """
         raise NotImplementedError

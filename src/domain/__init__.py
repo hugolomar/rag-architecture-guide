@@ -1,5 +1,11 @@
 """Public domain facade re-exporting all canonical models and enums."""
 
+from src.domain.ai_traces import (
+    AuditDecisionItem,
+    QueryRewriteArtifact,
+    RetrievedChunkTraceItem,
+    SemanticQueryTrace,
+)
 from src.domain.documents import (
     CanonicalDocument,
     ChunkId,
@@ -24,15 +30,35 @@ from src.domain.exceptions import (
     StorageProviderError,
     UpstreamProviderError,
 )
-from src.domain.governance import prioritize_current_evidence, resolve_behavior
+from src.domain.governance import (
+    PromptBuilder,
+    finalize_grounded_synthesis,
+    prioritize_current_evidence,
+    resolve_behavior,
+    sanitize_prompt_text,
+    verify_citations,
+)
+from src.domain.prompts import (
+    DEFAULT_SYNTHESIS_PROMPT_TEMPLATE,
+    AssembledPrompt,
+    GovernedPromptTemplate,
+    PromptAssemblyMetadata,
+    PromptSource,
+    PromptStage,
+)
 from src.domain.queries import (
     CallerContext,
     Citation,
+    GatewaySynthesisResult,
     GenerationResult,
+    ModelCompletionStatus,
+    ModelInvocationMetadata,
     RetrievedChunk,
 )
 
 __all__ = [
+    "AssembledPrompt",
+    "AuditDecisionItem",
     "AuthenticationError",
     "BehaviorEnum",
     "CallerContext",
@@ -41,20 +67,35 @@ __all__ = [
     "Citation",
     "Classification",
     "CollectionParityError",
+    "DEFAULT_SYNTHESIS_PROMPT_TEMPLATE",
     "Department",
     "DocId",
     "DomainError",
+    "GatewaySynthesisResult",
     "GenerationProviderError",
     "GenerationResult",
     "GovernedChunk",
+    "GovernedPromptTemplate",
     "IdPGroup",
     "LifecycleStatus",
     "ManifestRecord",
+    "ModelCompletionStatus",
+    "ModelInvocationMetadata",
+    "PromptAssemblyMetadata",
+    "PromptBuilder",
+    "PromptSource",
+    "PromptStage",
+    "QueryRewriteArtifact",
     "RetrievalProviderError",
     "RetrievedChunk",
+    "RetrievedChunkTraceItem",
+    "SemanticQueryTrace",
     "StorageProviderError",
     "UpstreamProviderError",
     "VectorizedChunk",
+    "finalize_grounded_synthesis",
     "prioritize_current_evidence",
     "resolve_behavior",
+    "sanitize_prompt_text",
+    "verify_citations",
 ]

@@ -99,22 +99,30 @@ def test_dependency_fallbacks_cache_singletons_on_app_state() -> None:
     g2 = get_generator(request=request, settings=settings)
     assert g1 is g2
 
-    from src.api.dependencies import get_telemetry_manager
+    from src.api.dependencies import get_ai_observer, get_prompt_registry, get_telemetry_manager
 
     t1 = get_telemetry_manager(request=request, settings=settings)
+    ao1 = get_ai_observer(request=request, settings=settings, telemetry_manager=t1)
+    pr1 = get_prompt_registry(request=request, settings=settings, telemetry_manager=t1)
     o1 = get_orchestrator(
         request=request,
+        settings=settings,
         token_validator=v1,
         retriever=r1,
         generator=g1,
         telemetry_manager=t1,
+        ai_observer=ao1,
+        prompt_registry=pr1,
     )
     o2 = get_orchestrator(
         request=request,
+        settings=settings,
         token_validator=v1,
         retriever=r1,
         generator=g1,
         telemetry_manager=t1,
+        ai_observer=ao1,
+        prompt_registry=pr1,
     )
     assert o1 is o2
     assert o1._tracer is t1.tracer
@@ -134,7 +142,11 @@ def test_query_timeout_detail_reflects_configured_budget() -> None:
             query: str,
             bearer_token: str,
             top_k: int = 3,
+            *,
+            trace_id: str = "",
+            request_id: str = "",
         ) -> tuple[GenerationResult, CallerContext]:
+            _ = (query, bearer_token, top_k, trace_id, request_id)
             raise TimeoutError("exceeded")
 
     orchestrator = _TimingOutOrchestrator(

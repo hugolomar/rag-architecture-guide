@@ -22,7 +22,14 @@ from src.domain.enums import (
 from src.domain.ports.generation import GenerationPort
 from src.domain.ports.identity import TokenValidatorPort
 from src.domain.ports.retrieval import RetrievalPort
-from src.domain.queries import CallerContext, Citation, GenerationResult, RetrievedChunk
+from src.domain.prompts import AssembledPrompt
+from src.domain.queries import (
+    CallerContext,
+    GatewaySynthesisResult,
+    ModelCompletionStatus,
+    ModelInvocationMetadata,
+    RetrievedChunk,
+)
 from src.orchestration.query_orchestrator import QueryOrchestrator
 
 pytestmark = pytest.mark.contract
@@ -65,15 +72,20 @@ class DummyGenerator(GenerationPort):
 
     def generate(
         self,
-        query: str,
-        context: list[RetrievedChunk],
+        prompt: AssembledPrompt,
         user_id: str,
-    ) -> GenerationResult:
-        _ = (query, user_id)
-        return GenerationResult(
+    ) -> GatewaySynthesisResult:
+        _ = user_id
+        return GatewaySynthesisResult(
             answer="Telemetry test answer.",
             behavior=BehaviorEnum.GROUND_ANSWER,
-            citations=[Citation(doc_id=context[0].doc_id, chunk_id=context[0].chunk_id)],
+            cited_chunk_ids=[prompt.context[0].chunk_id],
+            invocation=ModelInvocationMetadata(
+                provider="mock",
+                model_id="mock",
+                latency_ms=1.0,
+                completion_status=ModelCompletionStatus.SUCCESS,
+            ),
         )
 
 
@@ -218,11 +230,10 @@ def test_query_error_span_scrubs_credentials_from_exception_events(
     class LeakyErrorGenerator(GenerationPort):
         def generate(
             self,
-            query: str,
-            context: list[RetrievedChunk],
+            prompt: AssembledPrompt,
             user_id: str,
-        ) -> GenerationResult:
-            _ = (query, context, user_id)
+        ) -> GatewaySynthesisResult:
+            _ = (prompt, user_id)
             raise GenerationProviderError(
                 "Upstream failed with api_key=super-secret-gemini-key and Bearer tok12345"
             )

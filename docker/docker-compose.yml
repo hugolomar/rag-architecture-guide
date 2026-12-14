@@ -39,8 +39,8 @@ services:
       test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/8080' || exit 1"]
       interval: 5s
       timeout: 5s
-      retries: 12
-      start_period: 20s
+      retries: 20
+      start_period: 45s
 
   ingestion:
     profiles: ["ingestion"]
@@ -101,6 +101,16 @@ services:
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT-http://alloy:4317}
       - OTEL_SERVICE_NAME=rag-query-api
       - LOG_LEVEL=INFO
+      - LANGFUSE_ENABLED=${LANGFUSE_ENABLED:-false}
+      - LANGFUSE_HOST=${LANGFUSE_HOST:-http://langfuse-web:3000}
+      - LANGFUSE_PUBLIC_KEY=${LANGFUSE_PUBLIC_KEY:-}
+      - LANGFUSE_SECRET_KEY=${LANGFUSE_SECRET_KEY:-}
+      - LANGFUSE_PROMPT_NAME=${LANGFUSE_PROMPT_NAME:-rag-synthesis}
+      - LANGFUSE_PROMPT_STAGE=${LANGFUSE_PROMPT_STAGE:-production}
+      - LANGFUSE_PROMPT_FETCH_TIMEOUT_SECONDS=${LANGFUSE_PROMPT_FETCH_TIMEOUT_SECONDS:-1.5}
+      - LANGFUSE_PROMPT_CACHE_TTL_SECONDS=${LANGFUSE_PROMPT_CACHE_TTL_SECONDS:-60}
+      - LANGFUSE_FLUSH_TIMEOUT_SECONDS=${LANGFUSE_FLUSH_TIMEOUT_SECONDS:-3.0}
+      - AI_TRACE_REDACTION_PATTERNS=${AI_TRACE_REDACTION_PATTERNS:-}
 
   alloy:
     profiles: ["observability"]
@@ -240,9 +250,196 @@ services:
       retries: 15
       start_period: 20s
 
+  langfuse-postgres:
+    profiles: ["ai-observability"]
+    image: postgres:16.6-alpine
+    container_name: rag-langfuse-postgres
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      - POSTGRES_USER=${LANGFUSE_POSTGRES_USER:-langfuse}
+      - POSTGRES_PASSWORD=${LANGFUSE_POSTGRES_PASSWORD:-}
+      - POSTGRES_DB=${LANGFUSE_POSTGRES_DB:-langfuse}
+    volumes:
+      - langfuse_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${LANGFUSE_POSTGRES_USER:-langfuse} -d ${LANGFUSE_POSTGRES_DB:-langfuse}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  langfuse-clickhouse:
+    profiles: ["ai-observability"]
+    image: clickhouse/clickhouse-server:25.12-alpine
+    container_name: rag-langfuse-clickhouse
+    restart: unless-stopped
+    mem_limit: 2g
+    user: "101:101"
+    environment:
+      - CLICKHOUSE_DB=${LANGFUSE_CLICKHOUSE_DB:-default}
+      - CLICKHOUSE_USER=${LANGFUSE_CLICKHOUSE_USER:-langfuse}
+      - CLICKHOUSE_PASSWORD=${LANGFUSE_CLICKHOUSE_PASSWORD:-}
+    volumes:
+      - langfuse_clickhouse_data:/var/lib/clickhouse
+      - ./observability/clickhouse/low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8123/ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
+
+  langfuse-redis:
+    profiles: ["ai-observability"]
+    image: redis:7.4-alpine
+    container_name: rag-langfuse-redis
+    restart: unless-stopped
+    mem_limit: 256m
+    command: >
+      --requirepass ${LANGFUSE_REDIS_PASSWORD:-}
+    volumes:
+      - langfuse_redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"${LANGFUSE_REDIS_PASSWORD:-}\" ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  langfuse-minio:
+    profiles: ["ai-observability"]
+    image: cgr.dev/chainguard/minio:latest-dev
+    container_name: rag-langfuse-minio
+    restart: unless-stopped
+    mem_limit: 512m
+    entrypoint: sh
+    command: -c "mkdir -p /data/langfuse && minio server /data --address ':9000' --console-address ':9001'"
+    environment:
+      - MINIO_ROOT_USER=${LANGFUSE_MINIO_ROOT_USER:-langfuse}
+      - MINIO_ROOT_PASSWORD=${LANGFUSE_MINIO_ROOT_PASSWORD:-}
+    volumes:
+      - langfuse_minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  langfuse-worker:
+    profiles: ["ai-observability"]
+    image: langfuse/langfuse-worker:4.97.0
+    container_name: rag-langfuse-worker
+    restart: unless-stopped
+    mem_limit: 1g
+    depends_on:
+      langfuse-postgres:
+        condition: service_healthy
+      langfuse-clickhouse:
+        condition: service_healthy
+      langfuse-redis:
+        condition: service_healthy
+      langfuse-minio:
+        condition: service_healthy
+      langfuse-web:
+        condition: service_healthy
+    environment:
+      - HOSTNAME=0.0.0.0
+      - DATABASE_URL=postgresql://${LANGFUSE_POSTGRES_USER:-langfuse}:${LANGFUSE_POSTGRES_PASSWORD:-}@langfuse-postgres:5432/${LANGFUSE_POSTGRES_DB:-langfuse}
+      - SALT=${LANGFUSE_SALT:-}
+      - ENCRYPTION_KEY=${LANGFUSE_ENCRYPTION_KEY:-}
+      - CLICKHOUSE_MIGRATION_URL=clickhouse://langfuse-clickhouse:9000
+      - CLICKHOUSE_URL=http://langfuse-clickhouse:8123
+      - CLICKHOUSE_USER=${LANGFUSE_CLICKHOUSE_USER:-langfuse}
+      - CLICKHOUSE_PASSWORD=${LANGFUSE_CLICKHOUSE_PASSWORD:-}
+      - CLICKHOUSE_CLUSTER_ENABLED=false
+      - REDIS_HOST=langfuse-redis
+      - REDIS_PORT=6379
+      - REDIS_AUTH=${LANGFUSE_REDIS_PASSWORD:-}
+      - LANGFUSE_S3_EVENT_UPLOAD_BUCKET=langfuse
+      - LANGFUSE_S3_EVENT_UPLOAD_REGION=auto
+      - LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID=${LANGFUSE_MINIO_ROOT_USER:-langfuse}
+      - LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY=${LANGFUSE_MINIO_ROOT_PASSWORD:-}
+      - LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT=http://langfuse-minio:9000
+      - LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE=true
+      - LANGFUSE_S3_EVENT_UPLOAD_PREFIX=events/
+      - LANGFUSE_LOG_LEVEL=warn
+      - LANGFUSE_LOG_FORMAT=json
+      - TELEMETRY_ENABLED=false
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3030/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
+  langfuse-web:
+    profiles: ["ai-observability"]
+    image: langfuse/langfuse:4.97.0
+    container_name: rag-langfuse-web
+    restart: unless-stopped
+    mem_limit: 1g
+    ports:
+      - "3001:3000"
+    depends_on:
+      langfuse-postgres:
+        condition: service_healthy
+      langfuse-clickhouse:
+        condition: service_healthy
+      langfuse-redis:
+        condition: service_healthy
+      langfuse-minio:
+        condition: service_healthy
+    environment:
+      - HOSTNAME=0.0.0.0
+      - DATABASE_URL=postgresql://${LANGFUSE_POSTGRES_USER:-langfuse}:${LANGFUSE_POSTGRES_PASSWORD:-}@langfuse-postgres:5432/${LANGFUSE_POSTGRES_DB:-langfuse}
+      - NEXTAUTH_URL=http://localhost:3001
+      - NEXTAUTH_SECRET=${LANGFUSE_NEXTAUTH_SECRET:-}
+      - SALT=${LANGFUSE_SALT:-}
+      - ENCRYPTION_KEY=${LANGFUSE_ENCRYPTION_KEY:-}
+      - CLICKHOUSE_MIGRATION_URL=clickhouse://langfuse-clickhouse:9000
+      - CLICKHOUSE_URL=http://langfuse-clickhouse:8123
+      - CLICKHOUSE_USER=${LANGFUSE_CLICKHOUSE_USER:-langfuse}
+      - CLICKHOUSE_PASSWORD=${LANGFUSE_CLICKHOUSE_PASSWORD:-}
+      - CLICKHOUSE_CLUSTER_ENABLED=false
+      - REDIS_HOST=langfuse-redis
+      - REDIS_PORT=6379
+      - REDIS_AUTH=${LANGFUSE_REDIS_PASSWORD:-}
+      - LANGFUSE_S3_EVENT_UPLOAD_BUCKET=langfuse
+      - LANGFUSE_S3_EVENT_UPLOAD_REGION=auto
+      - LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID=${LANGFUSE_MINIO_ROOT_USER:-langfuse}
+      - LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY=${LANGFUSE_MINIO_ROOT_PASSWORD:-}
+      - LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT=http://langfuse-minio:9000
+      - LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE=true
+      - LANGFUSE_S3_EVENT_UPLOAD_PREFIX=events/
+      - LANGFUSE_INIT_ORG_ID=${LANGFUSE_INIT_ORG_ID:-rag-org}
+      - LANGFUSE_INIT_ORG_NAME=${LANGFUSE_INIT_ORG_NAME:-RAG Local}
+      - LANGFUSE_INIT_PROJECT_ID=${LANGFUSE_INIT_PROJECT_ID:-rag-project}
+      - LANGFUSE_INIT_PROJECT_NAME=${LANGFUSE_INIT_PROJECT_NAME:-Governed RAG}
+      - LANGFUSE_INIT_PROJECT_PUBLIC_KEY=${LANGFUSE_PUBLIC_KEY:-}
+      - LANGFUSE_INIT_PROJECT_SECRET_KEY=${LANGFUSE_SECRET_KEY:-}
+      - LANGFUSE_INIT_USER_EMAIL=${LANGFUSE_INIT_USER_EMAIL:-admin@rag.local}
+      - LANGFUSE_INIT_USER_NAME=${LANGFUSE_INIT_USER_NAME:-Local Admin}
+      - LANGFUSE_INIT_USER_PASSWORD=${LANGFUSE_INIT_USER_PASSWORD:-}
+      - LANGFUSE_LOG_LEVEL=warn
+      - LANGFUSE_LOG_FORMAT=json
+      - TELEMETRY_ENABLED=false
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3000/api/public/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
 volumes:
   qdrant_storage:
   prometheus_data:
   loki_data:
   tempo_data:
   grafana_data:
+  langfuse_postgres_data:
+  langfuse_clickhouse_data:
+  langfuse_redis_data:
+  langfuse_minio_data:
+

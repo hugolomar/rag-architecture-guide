@@ -24,7 +24,14 @@ from src.domain.exceptions import GenerationProviderError, RetrievalProviderErro
 from src.domain.ports.generation import GenerationPort
 from src.domain.ports.identity import TokenValidatorPort
 from src.domain.ports.retrieval import RetrievalPort
-from src.domain.queries import CallerContext, Citation, GenerationResult, RetrievedChunk
+from src.domain.prompts import AssembledPrompt
+from src.domain.queries import (
+    CallerContext,
+    GatewaySynthesisResult,
+    ModelCompletionStatus,
+    ModelInvocationMetadata,
+    RetrievedChunk,
+)
 from src.orchestration.query_orchestrator import QueryOrchestrator
 
 pytestmark = pytest.mark.contract
@@ -91,21 +98,28 @@ class MockTestGenerator(GenerationPort):
 
     def generate(
         self,
-        query: str,
-        context: list[RetrievedChunk],
+        prompt: AssembledPrompt,
         user_id: str,
-    ) -> GenerationResult:
-        _ = (query, user_id)
-        if not context:
-            return GenerationResult(
+    ) -> GatewaySynthesisResult:
+        _ = user_id
+        invocation = ModelInvocationMetadata(
+            provider="mock",
+            model_id="mock",
+            latency_ms=1.0,
+            completion_status=ModelCompletionStatus.SUCCESS,
+        )
+        if not prompt.context:
+            return GatewaySynthesisResult(
                 answer="No relevant documentation available.",
                 behavior=BehaviorEnum.ABSTAIN,
-                citations=[],
+                cited_chunk_ids=[],
+                invocation=invocation,
             )
-        return GenerationResult(
+        return GatewaySynthesisResult(
             answer="Deployment is configured using standard compose files.",
             behavior=BehaviorEnum.GROUND_ANSWER,
-            citations=[Citation(doc_id=context[0].doc_id, chunk_id=context[0].chunk_id)],
+            cited_chunk_ids=[prompt.context[0].chunk_id],
+            invocation=invocation,
         )
 
 
@@ -186,15 +200,20 @@ def test_query_clarify_returns_200_with_empty_citations(test_client: TestClient)
     class ClarifyingGenerator(GenerationPort):
         def generate(
             self,
-            query: str,
-            context: list[RetrievedChunk],
+            prompt: AssembledPrompt,
             user_id: str,
-        ) -> GenerationResult:
-            _ = (query, context, user_id)
-            return GenerationResult(
+        ) -> GatewaySynthesisResult:
+            _ = (prompt, user_id)
+            return GatewaySynthesisResult(
                 answer="Could you clarify which deployment environment you mean?",
                 behavior=BehaviorEnum.CLARIFY,
-                citations=[],
+                cited_chunk_ids=[],
+                invocation=ModelInvocationMetadata(
+                    provider="mock",
+                    model_id="mock",
+                    latency_ms=1.0,
+                    completion_status=ModelCompletionStatus.SUCCESS,
+                ),
             )
 
     clarifying_orchestrator = QueryOrchestrator(
@@ -298,11 +317,10 @@ def test_query_generation_failure_returns_502(test_client: TestClient) -> None:
     class FailingGenerator(GenerationPort):
         def generate(
             self,
-            query: str,
-            context: list[RetrievedChunk],
+            prompt: AssembledPrompt,
             user_id: str,
-        ) -> GenerationResult:
-            _ = (query, context, user_id)
+        ) -> GatewaySynthesisResult:
+            _ = (prompt, user_id)
             raise GenerationProviderError("LiteLLM 503 Service Unavailable")
 
     failing_orchestrator = QueryOrchestrator(
@@ -328,11 +346,10 @@ def test_query_timeout_budget_exceeded_returns_504(test_client: TestClient) -> N
     class TimingOutGenerator(GenerationPort):
         def generate(
             self,
-            query: str,
-            context: list[RetrievedChunk],
+            prompt: AssembledPrompt,
             user_id: str,
-        ) -> GenerationResult:
-            _ = (query, context, user_id)
+        ) -> GatewaySynthesisResult:
+            _ = (prompt, user_id)
             raise TimeoutError("Execution budget 2000ms exceeded")
 
     timeout_orchestrator = QueryOrchestrator(
