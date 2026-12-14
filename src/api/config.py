@@ -3,6 +3,7 @@
 from pydantic import AliasChoices, Field, SecretStr
 
 from src.config import SharedVectorSettings
+from src.domain.prompts import DEFAULT_PROMPT_NAME, PromptStage
 
 
 class APISettings(SharedVectorSettings):
@@ -54,4 +55,33 @@ class APISettings(SharedVectorSettings):
             "OTEL_EXPORT_TIMEOUT_SECONDS",
             "otel_export_timeout_seconds",
         ),
+    )
+
+    # AI Observability & Prompt Governance (Langfuse)
+    langfuse_enabled: bool = Field(
+        default=False,
+        description="Enable semantic AI tracing and remote prompt resolution.",
+    )
+    langfuse_host: str = Field(default="", description="Base URL of the Langfuse server.")
+    langfuse_public_key: str = Field(default="", description="Langfuse project public API key.")
+    langfuse_secret_key: SecretStr = Field(
+        default=SecretStr(""), description="Langfuse project secret API key."
+    )
+    langfuse_prompt_name: str = Field(
+        default=DEFAULT_PROMPT_NAME, min_length=1, description="Governed synthesis prompt name."
+    )
+    langfuse_prompt_stage: PromptStage = Field(
+        default=PromptStage.PRODUCTION, description="Prompt environment stage label to resolve."
+    )
+    langfuse_prompt_fetch_timeout_seconds: float = Field(
+        default=1.5, ge=0.1, le=5.0, description="Hard timeout for a remote prompt fetch."
+    )
+    langfuse_prompt_cache_ttl_seconds: float = Field(
+        default=60.0, ge=0.0, description="In-memory prompt cache time-to-live."
+    )
+    langfuse_flush_timeout_seconds: float = Field(
+        default=3.0, ge=0.1, le=10.0, description="Bounded trace flush timeout at shutdown."
+    )
+    ai_trace_redaction_patterns: str = Field(
+        default="", description="Semicolon-separated extra regexes scrubbed from AI traces."
     )

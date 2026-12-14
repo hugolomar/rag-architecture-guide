@@ -4,6 +4,9 @@ Defines Pydantic v2 models representing the query runtime lifecycle, verified
 caller context, candidate evidence chunks, and synthesis results.
 """
 
+from enum import StrEnum
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.domain.documents import ChunkId, DocId
@@ -59,5 +62,57 @@ class GenerationResult(BaseModel):
     answer: str = Field(..., description="Synthesized answer text or governed refusal message")
     behavior: BehaviorEnum = Field(..., description="Resolved pipeline behavior")
     citations: list[Citation] = Field(default_factory=list, description="Source citations")
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class ModelCompletionStatus(StrEnum):
+    """Closed catalog of model-gateway invocation outcomes.
+
+    - success: the gateway returned a structured synthesis payload.
+    - skipped: deterministic pre-synthesis resolution ended the query, so the
+      gateway was never called.
+    - timeout: the gateway exceeded its time budget.
+    - provider_error: the gateway failed or returned an invalid payload.
+    """
+
+    SUCCESS = "success"
+    SKIPPED = "skipped"
+    TIMEOUT = "timeout"
+    PROVIDER_ERROR = "provider_error"
+
+
+class ModelInvocationMetadata(BaseModel):
+    """Telemetry describing one model-gateway invocation."""
+
+    provider: str = Field(..., min_length=1, description="Provider prefix, e.g. gemini or mock")
+    model_id: str = Field(..., min_length=1, description="Full model identifier")
+    latency_ms: float = Field(..., ge=0.0, description="Gateway call latency in milliseconds")
+    input_tokens: int | None = Field(default=None, ge=0, description="Prompt tokens when reported")
+    output_tokens: int | None = Field(
+        default=None, ge=0, description="Completion tokens when reported"
+    )
+    total_tokens: int | None = Field(default=None, ge=0, description="Total tokens when reported")
+    completion_status: ModelCompletionStatus = Field(..., description="Invocation outcome")
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class GatewaySynthesisResult(BaseModel):
+    """Raw, unverified synthesis returned by a model-gateway adapter.
+
+    Citations are still model-claimed identifiers here. Deterministic verification
+    against the authorized context happens after the gateway call, and
+    ``deny_access`` can never originate from the generative model.
+    """
+
+    behavior: Literal[BehaviorEnum.GROUND_ANSWER, BehaviorEnum.ABSTAIN, BehaviorEnum.CLARIFY] = (
+        Field(..., description="Synthesis behavior emitted by the model gateway")
+    )
+    answer: str = Field(..., description="Raw synthesized answer text")
+    cited_chunk_ids: list[str] = Field(
+        default_factory=list, description="Unverified chunk ids claimed by the model"
+    )
+    invocation: ModelInvocationMetadata = Field(..., description="Gateway invocation telemetry")
 
     model_config = ConfigDict(extra="forbid", frozen=True)

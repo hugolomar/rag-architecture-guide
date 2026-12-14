@@ -152,6 +152,8 @@ async def execute_query(
                     query=payload.query,
                     bearer_token=token,
                     top_k=payload.top_k,
+                    trace_id=trace_id,
+                    request_id=request_id,
                 )
         except TimeoutError as exc:
             budget = (

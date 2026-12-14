@@ -281,3 +281,79 @@ def test_compose_wires_otlp_single_dash_and_grafana_env_auth_without_hardcoded_p
     env_example = (ROOT / ".env.example").read_text(encoding="utf-8")
     for key in ("OTEL_EXPORTER_OTLP_ENDPOINT=", "GRAFANA_ADMIN_USER=", "GRAFANA_ADMIN_PASSWORD="):
         assert key in env_example, f".env.example missing required observability key '{key}'"
+
+
+# ==========================================
+# AI OBSERVABILITY STACK COMPOSE CONTRACTS
+# ==========================================
+
+
+def test_compose_ai_observability_services_use_pinned_images_profiles_limits_and_healthchecks() -> (
+    None
+):
+    """Assert all six ai-observability services declare profiles, pinned tags, mem_limit, and healthchecks."""
+    compose_data = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
+    services = compose_data.get("services", {})
+    expected_ai = (
+        "langfuse-postgres",
+        "langfuse-clickhouse",
+        "langfuse-redis",
+        "langfuse-minio",
+        "langfuse-worker",
+        "langfuse-web",
+    )
+
+    for name in expected_ai:
+        svc = services.get(name)
+        assert svc is not None, f"Missing ai-observability service '{name}' in docker-compose.yml"
+        assert "ai-observability" in svc.get("profiles", []), (
+            f"Service '{name}' must belong to profiles: ['ai-observability']"
+        )
+        image = str(svc.get("image", ""))
+        assert ":" in image and not image.endswith(":latest"), (
+            f"Service '{name}' must use a pinned non-latest image tag, got '{image}'"
+        )
+        assert svc.get("mem_limit"), f"Service '{name}' must declare an explicit mem_limit"
+        assert svc.get("healthcheck"), f"Service '{name}' must declare a healthcheck"
+
+        ports = svc.get("ports", [])
+        if name == "langfuse-web":
+            assert ports == ["3001:3000"]
+        else:
+            assert not ports, f"Service '{name}' must not expose host ports: {ports}"
+
+
+def test_compose_langfuse_isolation_logging_and_headless_init_env() -> None:
+    """Assert Langfuse services enforce non-debug JSON logs, no OTel export, and env-based init."""
+    compose_data = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
+    services = compose_data.get("services", {})
+
+    for name in ("langfuse-web", "langfuse-worker"):
+        env_list = [str(item) for item in services[name].get("environment", [])]
+        assert "LANGFUSE_LOG_LEVEL=warn" in env_list
+        assert "LANGFUSE_LOG_FORMAT=json" in env_list
+        assert "TELEMETRY_ENABLED=false" in env_list
+        assert not any(item.startswith("OTEL_EXPORTER_OTLP_ENDPOINT=") for item in env_list)
+
+    web_env = [str(item) for item in services["langfuse-web"].get("environment", [])]
+    assert "NEXTAUTH_URL=http://localhost:3001" in web_env
+    for init_key in (
+        "LANGFUSE_INIT_ORG_ID=${LANGFUSE_INIT_ORG_ID",
+        "LANGFUSE_INIT_PROJECT_ID=${LANGFUSE_INIT_PROJECT_ID",
+        "LANGFUSE_INIT_PROJECT_PUBLIC_KEY=${LANGFUSE_PUBLIC_KEY",
+        "LANGFUSE_INIT_PROJECT_SECRET_KEY=${LANGFUSE_SECRET_KEY",
+        "LANGFUSE_INIT_USER_EMAIL=${LANGFUSE_INIT_USER_EMAIL",
+        "LANGFUSE_INIT_USER_PASSWORD=${LANGFUSE_INIT_USER_PASSWORD",
+    ):
+        assert any(item.startswith(init_key) for item in web_env), (
+            f"langfuse-web missing env-sourced '{init_key}'"
+        )
+
+    volumes = compose_data.get("volumes", {})
+    for vol_name in (
+        "langfuse_postgres_data",
+        "langfuse_clickhouse_data",
+        "langfuse_redis_data",
+        "langfuse_minio_data",
+    ):
+        assert vol_name in volumes, f"Missing named volume '{vol_name}'"

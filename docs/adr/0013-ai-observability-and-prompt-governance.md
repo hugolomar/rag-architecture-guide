@@ -51,12 +51,19 @@ For each query execution, record AI-semantic telemetry with at least:
   artifacts are captured exclusively in Langfuse (subject to AI-plane access controls and redaction)
   and are never emitted to operational logs or system traces (Loki/Tempo), which carry only correlation
   identifiers and non-sensitive operational metadata.
+- **Langfuse platform logs isolation:** Langfuse container `stdout`/`stderr` logs (`langfuse-web`,
+  `langfuse-worker`) and internal OTel spans are excluded from the general operational telemetry
+  pipeline (Alloy/Loki/Tempo) to prevent accidental leakage of ingestion payloads or prompt fragments
+  on verbose/error paths. Langfuse operational health is monitored via container healthchecks and
+  non-sensitive API-side telemetry (latency, error counts, fallback activation).
 
 ### 4) Integration boundary
 
 - Langfuse integration is implemented behind internal adapter boundaries so orchestration logic does
   not depend directly on Langfuse SDK types.
-- Core retrieval/generation port contracts remain unchanged.
+- Core retrieval and generation port contracts remain vendor-agnostic and free of Langfuse SDK types
+  (prompt resolution, assembly, and citation verification live in domain/orchestration so
+  `GenerationPort` accepts pure domain prompt models rather than vendor types).
 
 ## Rationale
 

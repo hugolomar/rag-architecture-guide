@@ -35,6 +35,9 @@ def test_alloy_config_enforces_infra_allowlist_and_routes_all_three_signals() ->
 
     assert re.search(r'regex\s*=\s*"\^rag-pipeline\$"', alloy_cfg)
     assert re.search(r'regex\s*=\s*"\^\(qdrant\|keycloak\)\$"', alloy_cfg)
+    assert "langfuse" not in re.search(
+        r'discovery\.relabel\s+"infra_only"\s*\{(.*?)\n\}', alloy_cfg, re.DOTALL
+    ).group(1)  # type: ignore[union-attr]
     assert re.search(r'action\s*=\s*"keep"', alloy_cfg)
 
 

@@ -6,6 +6,7 @@ and ensure confidential document text or credentials are not leaked.
 
 import json
 import logging
+from typing import Any
 
 import pytest
 
@@ -353,4 +354,39 @@ def test_start_stage_span_records_scrubbed_error_event_on_exception() -> None:
     assert "tok-stage-999" not in msg
     assert "stage-key-111" not in msg
     assert "[REDACTED]" in msg
+    mgr.flush_and_shutdown()
+
+
+def test_telemetry_manager_records_ai_observability_health_metrics_and_logs(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """TelemetryManager exposes AI observability metrics and scrubbed non-sensitive logs."""
+    mgr = TelemetryManager(service_name="rag-query-api", log_level="INFO")
+
+    mgr.record_prompt_resolution(
+        stage="production",
+        source="fallback",
+        latency_ms=1501.2,
+        fallback_reason="timeout",
+        emit_warning=True,
+    )
+    mgr.record_trace_export_error(reason="enqueue_error")
+
+    metrics_data = mgr.metric_reader.get_metrics_data()
+    metric_names: dict[str, list[Any]] = {}
+    assert metrics_data is not None
+    for rm in metrics_data.resource_metrics:
+        for sm in rm.scope_metrics:
+            for metric in sm.metrics:
+                metric_names[metric.name] = list(metric.data.data_points)
+
+    assert "ai_observability.prompt.latency" in metric_names
+    assert "ai_observability.prompt.fallback" in metric_names
+    assert "ai_observability.trace.export_errors" in metric_names
+    assert metric_names["ai_observability.prompt.fallback"][0].value == 1
+    assert metric_names["ai_observability.trace.export_errors"][0].value == 1
+
+    captured = capsys.readouterr().out
+    assert "ai_observability.fallback" in captured
+    assert "ai_observability.export" in captured
     mgr.flush_and_shutdown()

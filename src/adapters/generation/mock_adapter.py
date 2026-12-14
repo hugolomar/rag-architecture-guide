@@ -1,11 +1,18 @@
 """Deterministic in-memory mock generation adapter for offline tests and evaluation."""
 
 import re
+import time
 
 from src.domain.enums import BehaviorEnum, LifecycleStatus
 from src.domain.governance import resolve_behavior
 from src.domain.ports.generation import GenerationPort
-from src.domain.queries import Citation, GenerationResult, RetrievedChunk
+from src.domain.prompts import AssembledPrompt
+from src.domain.queries import (
+    GatewaySynthesisResult,
+    ModelCompletionStatus,
+    ModelInvocationMetadata,
+    RetrievedChunk,
+)
 
 _STOPWORDS = {
     "a",
@@ -200,55 +207,66 @@ class MockGenerationAdapter(GenerationPort):
 
     def generate(
         self,
-        query: str,
-        context: list[RetrievedChunk],
+        prompt: AssembledPrompt,
         user_id: str,
-    ) -> GenerationResult:
-        """Synthesize answer text from context chunks without network access.
+    ) -> GatewaySynthesisResult:
+        """Synthesize raw gateway output deterministically without network access.
 
         Args:
-            query: Natural language user query.
-            context: List of retrieved evidence chunks.
-            user_id: Caller identifier.
+            prompt: Assembled governed prompt carrying query and authorized context.
+            user_id: Verified caller identifier.
 
         Returns:
-            GenerationResult containing synthesized answer and citations.
+            GatewaySynthesisResult containing raw answer, behavior, and claimed citations.
         """
+        _ = user_id
+        start_time = time.perf_counter()
+        context = list(prompt.context)
         behavior = resolve_behavior(caller_entitled=True, evidence=context)
 
+        def _invocation(status: ModelCompletionStatus) -> ModelInvocationMetadata:
+            return ModelInvocationMetadata(
+                provider="mock",
+                model_id="mock",
+                latency_ms=round((time.perf_counter() - start_time) * 1000, 3),
+                completion_status=status,
+            )
+
         if behavior == BehaviorEnum.ABSTAIN:
-            return GenerationResult(
+            return GatewaySynthesisResult(
                 answer="I do not have enough information to answer this inquiry based on verified corporate documentation.",
                 behavior=BehaviorEnum.ABSTAIN,
-                citations=[],
+                cited_chunk_ids=[],
+                invocation=_invocation(ModelCompletionStatus.SUCCESS),
             )
 
         # Synthesis-time irrelevance check: when surviving chunks do not answer inquiry
-        if not _is_topically_relevant(query, context):
-            return GenerationResult(
+        if not _is_topically_relevant(prompt.query, context):
+            return GatewaySynthesisResult(
                 answer="I do not have enough information to answer this inquiry based on verified corporate documentation.",
                 behavior=BehaviorEnum.ABSTAIN,
-                citations=[],
+                cited_chunk_ids=[],
+                invocation=_invocation(ModelCompletionStatus.SUCCESS),
             )
 
         if _has_closely_ranked_current_conflict(context):
-            return GenerationResult(
+            return GatewaySynthesisResult(
                 answer=(
                     "Multiple conflicting active policies apply to this inquiry. "
                     "Could you clarify which specific policy or scope you are asking about?"
                 ),
                 behavior=BehaviorEnum.CLARIFY,
-                citations=[],
+                cited_chunk_ids=[],
+                invocation=_invocation(ModelCompletionStatus.SUCCESS),
             )
 
         # Synthesize deterministic answer text from provided chunk excerpts
         excerpts = [chunk.text for chunk in context]
         answer_text = f"Based on authorized documentation: {' '.join(excerpts)}"
 
-        citations = [Citation(doc_id=chunk.doc_id, chunk_id=chunk.chunk_id) for chunk in context]
-
-        return GenerationResult(
+        return GatewaySynthesisResult(
             answer=answer_text,
             behavior=BehaviorEnum.GROUND_ANSWER,
-            citations=citations,
+            cited_chunk_ids=[chunk.chunk_id for chunk in context],
+            invocation=_invocation(ModelCompletionStatus.SUCCESS),
         )

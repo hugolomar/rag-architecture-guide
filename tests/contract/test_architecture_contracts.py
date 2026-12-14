@@ -8,20 +8,32 @@ Layer boundaries and inward dependency direction are verified declaratively by
 import-linter (lint-imports) per .importlinter in Stage A.
 """
 
+import configparser
 import inspect
 from abc import ABC
+from pathlib import Path
 
 import pytest
 
+from src.adapters.ai_observability.langfuse_tracer import (
+    LangfuseAIObservabilityAdapter,
+    NoOpAIObservabilityAdapter,
+)
+from src.adapters.ai_observability.prompt_registry import (
+    LangfusePromptRegistryAdapter,
+    LocalFallbackPromptRegistryAdapter,
+)
 from src.adapters.auth.oidc_validator import OIDCValidatorAdapter
 from src.adapters.embeddings.fastembed_adapter import FastEmbedAdapter
 from src.adapters.generation.litellm_adapter import LiteLLMGenerationAdapter
 from src.adapters.generation.mock_adapter import MockGenerationAdapter
 from src.adapters.retrieval.qdrant_retrieval import QdrantRetrievalAdapter
 from src.adapters.storage.qdrant_adapter import QdrantStorageAdapter
+from src.domain.ports.ai_observability import AIObservabilityPort
 from src.domain.ports.embeddings import EmbedderPort
 from src.domain.ports.generation import GenerationPort
 from src.domain.ports.identity import TokenValidatorPort
+from src.domain.ports.prompt_registry import PromptRegistryPort
 from src.domain.ports.retrieval import RetrievalPort
 from src.domain.ports.storage import ChunkStorageWriterPort
 
@@ -41,6 +53,8 @@ pytestmark = pytest.mark.contract
         TokenValidatorPort,
         RetrievalPort,
         GenerationPort,
+        PromptRegistryPort,
+        AIObservabilityPort,
     ],
 )
 def test_behavioral_ports_are_abstract_classes(port: type) -> None:
@@ -65,6 +79,10 @@ def test_behavioral_ports_are_abstract_classes(port: type) -> None:
         (QdrantRetrievalAdapter, RetrievalPort),
         (LiteLLMGenerationAdapter, GenerationPort),
         (MockGenerationAdapter, GenerationPort),
+        (LangfuseAIObservabilityAdapter, AIObservabilityPort),
+        (NoOpAIObservabilityAdapter, AIObservabilityPort),
+        (LangfusePromptRegistryAdapter, PromptRegistryPort),
+        (LocalFallbackPromptRegistryAdapter, PromptRegistryPort),
     ],
 )
 def test_concrete_adapters_inherit_from_domain_ports(adapter_cls: type, port_cls: type) -> None:
@@ -96,3 +114,48 @@ def test_importlinter_orchestration_contract_forbids_all_concrete_adapters() -> 
     assert not missing, (
         f".importlinter orchestration-isolation missing forbidden adapters: {sorted(missing)}"
     )
+
+
+def _read_importlinter() -> configparser.ConfigParser:
+    config = configparser.ConfigParser()
+    config.read(Path(".importlinter"), encoding="utf-8")
+    return config
+
+
+def _split_lines(raw: str) -> set[str]:
+    return {line.strip() for line in raw.splitlines() if line.strip()}
+
+
+@pytest.mark.parametrize(
+    "contract",
+    [
+        "domain-isolation",
+        "orchestration-isolation",
+        "api-boundary-isolation",
+    ],
+)
+def test_importlinter_forbids_langfuse_outside_adapters(contract: str) -> None:
+    """Verify the Langfuse SDK is blocked from domain, orchestration, and API layers."""
+    config = _read_importlinter()
+    forbidden = _split_lines(config.get(f"importlinter:contract:{contract}", "forbidden_modules"))
+    assert "langfuse" in forbidden
+
+
+@pytest.mark.parametrize("contract", ["orchestration-isolation", "api-boundary-isolation"])
+def test_importlinter_forbids_ai_observability_adapters_in_upper_layers(contract: str) -> None:
+    """Verify upper layers cannot import the concrete AI observability adapter package."""
+    config = _read_importlinter()
+    forbidden = _split_lines(config.get(f"importlinter:contract:{contract}", "forbidden_modules"))
+    assert "src.adapters.ai_observability" in forbidden
+
+
+def test_importlinter_adapters_cannot_import_upper_layers() -> None:
+    """Verify adapters-isolation blocks adapters from importing orchestration, API, or ingestion."""
+    config = _read_importlinter()
+    section = "importlinter:contract:adapters-isolation"
+    assert _split_lines(config.get(section, "source_modules")) == {"src.adapters"}
+    assert _split_lines(config.get(section, "forbidden_modules")) == {
+        "src.orchestration",
+        "src.api",
+        "src.ingestion",
+    }

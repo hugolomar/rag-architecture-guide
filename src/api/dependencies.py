@@ -6,6 +6,15 @@ from typing import Annotated
 from fastapi import Depends, Request
 from qdrant_client import QdrantClient
 
+from src.adapters.ai_observability.langfuse_tracer import (
+    LangfuseAIObservabilityAdapter,
+    NoOpAIObservabilityAdapter,
+)
+from src.adapters.ai_observability.prompt_registry import (
+    LangfusePromptRegistryAdapter,
+    LocalFallbackPromptRegistryAdapter,
+)
+from src.adapters.ai_observability.redaction import AITraceRedactor
 from src.adapters.auth.oidc_validator import OIDCValidatorAdapter
 from src.adapters.embeddings.fastembed_adapter import FastEmbedAdapter
 from src.adapters.generation.litellm_adapter import LiteLLMGenerationAdapter
@@ -13,8 +22,10 @@ from src.adapters.generation.mock_adapter import MockGenerationAdapter
 from src.adapters.retrieval.qdrant_retrieval import QdrantRetrievalAdapter
 from src.adapters.telemetry.otel_emitter import TelemetryManager
 from src.api.config import APISettings
+from src.domain.ports.ai_observability import AIObservabilityPort
 from src.domain.ports.generation import GenerationPort
 from src.domain.ports.identity import TokenValidatorPort
+from src.domain.ports.prompt_registry import PromptRegistryPort
 from src.domain.ports.retrieval import RetrievalPort
 from src.orchestration.query_orchestrator import QueryOrchestrator
 
@@ -81,6 +92,29 @@ def build_telemetry_manager(settings: APISettings) -> TelemetryManager:
         log_level=settings.log_level,
         otlp_endpoint=settings.otel_exporter_otlp_endpoint,
         export_timeout_seconds=settings.otel_export_timeout_seconds,
+    )
+
+
+def build_ai_observer(
+    settings: APISettings,
+    telemetry_manager: TelemetryManager | None = None,
+) -> AIObservabilityPort:
+    """Construct the semantic AI observability adapter from runtime settings."""
+    secret_key = settings.langfuse_secret_key.get_secret_value().strip()
+    if (
+        not settings.langfuse_enabled
+        or not settings.langfuse_host.strip()
+        or not settings.langfuse_public_key.strip()
+        or not secret_key
+    ):
+        return NoOpAIObservabilityAdapter()
+    return LangfuseAIObservabilityAdapter(
+        host=settings.langfuse_host.strip(),
+        public_key=settings.langfuse_public_key.strip(),
+        secret_key=secret_key,
+        flush_timeout_seconds=settings.langfuse_flush_timeout_seconds,
+        redactor=AITraceRedactor(custom_patterns_raw=settings.ai_trace_redaction_patterns),
+        telemetry_manager=telemetry_manager,
     )
 
 
@@ -155,12 +189,64 @@ def get_telemetry_manager(
     return manager
 
 
+def build_prompt_registry(
+    settings: APISettings,
+    telemetry_manager: TelemetryManager | None = None,
+) -> PromptRegistryPort:
+    """Construct the governed prompt registry adapter from runtime settings."""
+    secret_key = settings.langfuse_secret_key.get_secret_value().strip()
+    if (
+        not settings.langfuse_enabled
+        or not settings.langfuse_host.strip()
+        or not settings.langfuse_public_key.strip()
+        or not secret_key
+    ):
+        return LocalFallbackPromptRegistryAdapter()
+    return LangfusePromptRegistryAdapter(
+        host=settings.langfuse_host.strip(),
+        public_key=settings.langfuse_public_key.strip(),
+        secret_key=secret_key,
+        fetch_timeout_seconds=settings.langfuse_prompt_fetch_timeout_seconds,
+        cache_ttl_seconds=settings.langfuse_prompt_cache_ttl_seconds,
+        telemetry_manager=telemetry_manager,
+    )
+
+
+def get_ai_observer(
+    request: Request,
+    settings: Annotated[APISettings, Depends(get_settings)],
+    telemetry_manager: Annotated[TelemetryManager, Depends(get_telemetry_manager)],
+) -> AIObservabilityPort:
+    """Wire or retrieve application-scoped AIObservabilityPort singleton."""
+    observer: AIObservabilityPort | None = getattr(request.app.state, "ai_observer", None)
+    if observer is None:
+        observer = build_ai_observer(settings, telemetry_manager=telemetry_manager)
+        request.app.state.ai_observer = observer
+    return observer
+
+
+def get_prompt_registry(
+    request: Request,
+    settings: Annotated[APISettings, Depends(get_settings)],
+    telemetry_manager: Annotated[TelemetryManager, Depends(get_telemetry_manager)],
+) -> PromptRegistryPort:
+    """Wire or retrieve application-scoped PromptRegistryPort singleton."""
+    registry: PromptRegistryPort | None = getattr(request.app.state, "prompt_registry", None)
+    if registry is None:
+        registry = build_prompt_registry(settings, telemetry_manager=telemetry_manager)
+        request.app.state.prompt_registry = registry
+    return registry
+
+
 def get_orchestrator(
     request: Request,
+    settings: Annotated[APISettings, Depends(get_settings)],
     token_validator: Annotated[TokenValidatorPort, Depends(get_token_validator)],
     retriever: Annotated[RetrievalPort, Depends(get_retriever)],
     generator: Annotated[GenerationPort, Depends(get_generator)],
     telemetry_manager: Annotated[TelemetryManager, Depends(get_telemetry_manager)],
+    ai_observer: Annotated[AIObservabilityPort, Depends(get_ai_observer)],
+    prompt_registry: Annotated[PromptRegistryPort, Depends(get_prompt_registry)],
 ) -> QueryOrchestrator:
     """Wire or retrieve the central application query orchestrator."""
     orchestrator: QueryOrchestrator | None = getattr(request.app.state, "orchestrator", None)
@@ -170,6 +256,10 @@ def get_orchestrator(
             retriever=retriever,
             generator=generator,
             tracer=telemetry_manager.tracer,
+            ai_observer=ai_observer,
+            prompt_registry=prompt_registry,
+            prompt_name=settings.langfuse_prompt_name,
+            prompt_stage=settings.langfuse_prompt_stage,
         )
         request.app.state.orchestrator = orchestrator
     return orchestrator

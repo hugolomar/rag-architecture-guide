@@ -1,0 +1,7 @@
+<clickhouse>
+    <!-- Local memory-bounded ClickHouse profile for 2g Docker mem_limit -->
+    <max_server_memory_usage_to_ram_ratio>0.75</max_server_memory_usage_to_ram_ratio>
+    <mark_cache_size>134217728</mark_cache_size>
+    <uncompressed_cache_size>134217728</uncompressed_cache_size>
+    <mlock_executable>false</mlock_executable>
+</clickhouse>
