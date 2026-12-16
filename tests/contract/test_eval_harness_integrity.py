@@ -109,10 +109,13 @@ def test_eval_wiring_contains_no_query_keyword_branching() -> None:
 
 def test_eval_wiring_routes_generation_through_query_orchestrator() -> None:
     """Assert evaluation generation wiring invokes QueryOrchestrator rather than bypassing it."""
-    content = EVALS_CONFTEST.read_text(encoding="utf-8")
-    assert ".generator.generate(" not in content, (
-        "evals/conftest.py must execute through QueryOrchestrator instead of calling "
+    pipeline_path = EVALS_CONFTEST.parent / "pipeline.py"
+    combined = EVALS_CONFTEST.read_text(encoding="utf-8") + (
+        pipeline_path.read_text(encoding="utf-8") if pipeline_path.is_file() else ""
+    )
+    assert ".generator.generate(" not in combined, (
+        "evals/conftest.py and evals/pipeline.py must execute through QueryOrchestrator instead of calling "
         "generator.generate() directly, so entitlement gating and lifecycle sorting apply."
     )
-    assert "QueryOrchestrator" in content
-    assert ".execute(" in content or ".execute_with_context(" in content
+    assert "QueryOrchestrator" in combined
+    assert ".execute(" in combined or ".execute_with_context(" in combined

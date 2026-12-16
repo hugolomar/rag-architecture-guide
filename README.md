@@ -79,7 +79,7 @@ graph TD
 | **LLM Gateway** | LiteLLM in-process (Google AI Studio Gemini Flash) | [ADR 0008](docs/adr/0008-llm-provider-and-gateway.md) | **Implemented** |
 | **Identity & Access** | OIDC Bearer tokens (Keycloak for local/CI) | [ADR 0009](docs/adr/0009-runtime-security-and-trust-boundaries.md), [ADR 0010](docs/adr/0010-identity-provider-and-oidc-token-validation.md) | **Implemented** |
 | **Observability** | OpenTelemetry SDK + OTLP + Grafana Alloy + Grafana stack + Langfuse | [ADR 0011](docs/adr/0011-observability-baseline-and-telemetry-contract.md), [ADR 0012](docs/adr/0012-telemetry-pipeline-and-backends.md), [ADR 0013](docs/adr/0013-ai-observability-and-prompt-governance.md) | **Implemented** — Operational observability (OTLP gRPC traces/metrics/logs, Grafana Alloy, Prometheus, Alertmanager, Loki, Tempo, Grafana) (**ADRs 0011, 0012**) & AI observability / prompt governance with Langfuse (**ADR 0013**) |
-| **Evaluation Gates** | Multi-gate policy (`dev_set`, `val_set`, `protected_set`) | [ADR 0014](docs/adr/0014-evaluation-governance-and-quality-gates.md), [ADR 0015](docs/adr/0015-evaluation-stack-and-tooling-boundaries.md) | **Partial** — Phase 1 deterministic suites & runners implemented (**ADR 0014**); Phase 2 RAGAS semantic gates (**ADR 0015**) **Deferred** |
+| **Evaluation Gates** | Multi-gate policy (`dev_set`, `val_set`, `protected_set`) + RAGAS v0.4 semantic CLI | [ADR 0014](docs/adr/0014-evaluation-governance-and-quality-gates.md), [ADR 0015](docs/adr/0015-evaluation-stack-and-tooling-boundaries.md) | **Implemented** — Phase 1 deterministic suites & runners (**ADR 0014**) + Phase 2 RAGAS semantic gates, rubric calibration, and zero-leak protected release gate via `python -m evals.cli` (**ADR 0015**) |
 | **CI Platform** | Jenkins fail-fast delivery pipeline (`Jenkinsfile`, MkDocs, SonarQube) | [ADR 0016](docs/adr/0016-jenkins-ci-platform-and-pipeline-implementation.md) | **Deferred** (local Stage A checks implemented via `scripts/check.sh`) |
 | **Deployment** | Multi-stage Docker containers + Compose | [ADR 0017](docs/adr/0017-local-deployment-and-container-packaging.md) | **Implemented** (`qdrant`, `keycloak`, `ingestion`, `api` via `scripts/up.sh`) |
 
@@ -113,6 +113,7 @@ For detailed step-by-step instructions:
 - Runtime Plane token issuance & `POST /query` calls: [Query API Quickstart Guide](specs/002-query-api/quickstart.md)
 - Operational Observability validation (Grafana, Prometheus, Loki, Tempo, Alertmanager): [Observability Quickstart Guide](specs/003-operational-observability/quickstart.md)
 - AI Observability & Prompt Governance validation (Langfuse UI on `http://localhost:3001`, prompt staging/production rollback): [AI Observability Quickstart Guide](specs/004-ai-observability/quickstart.md)
+- Phase 2 Semantic Evaluations & Rubric Calibration (`python -m evals.cli run|calibrate`, `dry_run` vs `live`, `dev`/`pr_smoke`/`mainline_full`/`release_protected`): [Semantic Evals Quickstart Guide](specs/005-semantic-evals/quickstart.md)
 
 ---
 

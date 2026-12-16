@@ -8,6 +8,7 @@ Note 04 tracks ML and retrieval pipeline evolution (reranking, query rewriting, 
 2. Separating prompt assembly and citation verification from concrete LLM gateway adapter code once prompt governance or multi-prompt orchestration is introduced.
 3. Adding automatic LLM provider/model fallback routing via `litellm.Router` once observability and multi-model evaluation are in place.
 4. Introducing a dedicated `src/application/` layer (`use_cases/`, `ports/`, `dtos/`) to separate application-level outbound ports and operational DTOs from pure business domain entities once multi-step orchestration scales.
+5. Scaling evaluation retrieval beyond an in-memory Qdrant corpus (`artifacts/corpus_points.json`) once corpus size outgrows single-process RAM.
 
 ---
 
@@ -88,3 +89,18 @@ In `001` and `002`, this 3-layer layout caused zero friction because every port 
   - `src/application/dtos/`: application-boundary payloads such as `SemanticQueryTrace`, commands, and execution records.
   - Update `.importlinter` (`api`/`adapters` → `application` → `domain`), Constitution Article 2 references, and architectural contract tests in the same atomic PR.
 - **When to trigger:** revisit before or during **`006` (Pipeline Evolution: Reranking, Query Rewriting, CRAG — Note 04)** if multiple distinct use cases, intermediate workflow DTOs, and additional outbound ports (reranker, query rewriter, evaluator) make the single `src/domain/` package noticeably crowded.
+
+---
+
+## 5. Large-Corpus Evaluation Scaling (Golden Subset / Staging Qdrant)
+
+### Current behavior
+`EvalPipelineRuntime` (`evals/pipeline.py`) loads all pre-computed points from `artifacts/corpus_points.json` into `QdrantClient(location=":memory:")`. This keeps `scripts/check.sh` and CI fast and container-free while the corpus is small.
+
+### Current limitation
+Loading the full corpus into single-process RAM will not scale to hundreds of thousands of documents or multi-GB vector sets.
+
+### Candidate approaches & when to trigger
+- **Golden subset in CI:** index only documents referenced by evaluation cases plus representative hard negatives/restricted neighbors, keeping PR checks fast and hermetic.
+- **Dedicated staging Qdrant / snapshot:** point `EvalPipelineRuntime` to `QdrantClient(url=...)` against a persistent evaluation Qdrant instance or restored snapshot instead of `:memory:` (hexagonal `RetrievalPort` and `SemanticEvalOrchestrator` require zero changes).
+- **When to trigger:** when `artifacts/corpus_points.json` build time or memory footprint noticeably slows CI or local `evals` runs.

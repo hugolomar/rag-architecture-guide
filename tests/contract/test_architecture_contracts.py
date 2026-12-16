@@ -15,6 +15,9 @@ from pathlib import Path
 
 import pytest
 
+from evals.adapters.mock_judge import MockSemanticJudgeAdapter
+from evals.adapters.ragas_judge import RagasSemanticJudgeAdapter
+from evals.ports import SemanticJudgePort
 from src.adapters.ai_observability.langfuse_tracer import (
     LangfuseAIObservabilityAdapter,
     NoOpAIObservabilityAdapter,
@@ -55,6 +58,7 @@ pytestmark = pytest.mark.contract
         GenerationPort,
         PromptRegistryPort,
         AIObservabilityPort,
+        SemanticJudgePort,
     ],
 )
 def test_behavioral_ports_are_abstract_classes(port: type) -> None:
@@ -83,6 +87,8 @@ def test_behavioral_ports_are_abstract_classes(port: type) -> None:
         (NoOpAIObservabilityAdapter, AIObservabilityPort),
         (LangfusePromptRegistryAdapter, PromptRegistryPort),
         (LocalFallbackPromptRegistryAdapter, PromptRegistryPort),
+        (MockSemanticJudgeAdapter, SemanticJudgePort),
+        (RagasSemanticJudgeAdapter, SemanticJudgePort),
     ],
 )
 def test_concrete_adapters_inherit_from_domain_ports(adapter_cls: type, port_cls: type) -> None:
@@ -159,3 +165,24 @@ def test_importlinter_adapters_cannot_import_upper_layers() -> None:
         "src.api",
         "src.ingestion",
     }
+
+
+def test_importlinter_enforces_multi_root_evals_isolation() -> None:
+    """Verify multi-root .importlinter isolates src from evals/ragas and evals layers internally."""
+    config = _read_importlinter()
+    assert _split_lines(config.get("importlinter", "root_packages")) == {"src", "evals"}
+
+    runtime_section = "importlinter:contract:runtime-evals-isolation"
+    assert _split_lines(config.get(runtime_section, "source_modules")) == {"src"}
+    assert _split_lines(config.get(runtime_section, "forbidden_modules")) == {"evals", "ragas"}
+
+    evals_orch = "importlinter:contract:evals-orchestration-isolation"
+    assert _split_lines(config.get(evals_orch, "forbidden_modules")) == {
+        "evals.adapters",
+        "ragas",
+        "litellm",
+    }
+
+    evals_adapters = "importlinter:contract:evals-adapters-isolation"
+    assert _split_lines(config.get(evals_adapters, "source_modules")) == {"evals.adapters"}
+    assert "evals.cli" in _split_lines(config.get(evals_adapters, "forbidden_modules"))

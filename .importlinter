@@ -1,6 +1,43 @@
 [importlinter]
-root_package = src
+root_packages =
+    src
+    evals
 include_external_packages = True
+
+[importlinter:contract:runtime-evals-isolation]
+name = Runtime src package must not import offline evaluation harness or ragas
+type = forbidden
+source_modules =
+    src
+forbidden_modules =
+    evals
+    ragas
+
+[importlinter:contract:evals-orchestration-isolation]
+name = Evaluation models, ports, harness, and workflows must not import concrete judge adapters or judge SDKs
+type = forbidden
+source_modules =
+    evals.models
+    evals.exceptions
+    evals.ports
+    evals.harness
+    evals.semantic_orchestrator
+    evals.calibration
+forbidden_modules =
+    evals.adapters
+    ragas
+    litellm
+
+[importlinter:contract:evals-adapters-isolation]
+name = Concrete evaluation adapters must not import evaluation orchestration, calibration, CLI, or runners
+type = forbidden
+source_modules =
+    evals.adapters
+forbidden_modules =
+    evals.semantic_orchestrator
+    evals.calibration
+    evals.cli
+    evals.runners
 
 [importlinter:contract:domain-isolation]
 name = Domain layer must not import infrastructure or ingestion
