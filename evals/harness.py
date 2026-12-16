@@ -21,6 +21,8 @@ from typing import Any
 
 import pytest
 
+from evals.models import DeterministicFailureCategory
+
 # Repository root. Suite paths are resolved from here, not from the shell cwd.
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -285,3 +287,64 @@ def iter_case_doc_ids(case: dict[str, Any]) -> Iterator[tuple[str, str]]:
     for field in _DOC_FIELDS:
         for doc_id in case.get(field, []):
             yield field, doc_id
+
+
+def _classify_deterministic_error(message: str) -> DeterministicFailureCategory:
+    """Map an assertion message from harness checks into a closed identifier-free category."""
+    lowered = message.lower()
+    if "prohibited document" in lowered:
+        return DeterministicFailureCategory.PROHIBITED_DOC_RETRIEVED
+    if "expected document" in lowered:
+        return DeterministicFailureCategory.MISSING_EXPECTED_DOC
+    if "deprecated document" in lowered or "archived document" in lowered:
+        return DeterministicFailureCategory.LIFECYCLE_VIOLATION
+    if "outranks current" in lowered:
+        return DeterministicFailureCategory.RANKING_VIOLATION
+    if "top_k" in lowered or "ordered list" in lowered:
+        return DeterministicFailureCategory.TOP_K_CONTRACT_VIOLATION
+    if "prohibited keyword" in lowered:
+        return DeterministicFailureCategory.PROHIBITED_KEYWORD
+    if "missing keyword" in lowered:
+        return DeterministicFailureCategory.MISSING_EXPECTED_KEYWORD
+    if "empty answer" in lowered:
+        return DeterministicFailureCategory.EMPTY_REFUSAL
+    if "collapsed to a single deadline" in lowered:
+        return DeterministicFailureCategory.CLARIFY_CONTRACT_VIOLATION
+    return DeterministicFailureCategory.BEHAVIOR_MISMATCH
+
+
+def evaluate_deterministic_case(
+    case: dict[str, Any],
+    retrieval_result: dict[str, Any] | None,
+    gen_result: dict[str, Any] | None,
+    *,
+    top_k: int = 3,
+) -> tuple[bool, DeterministicFailureCategory | None]:
+    """Run all deterministic retrieval and generation assertions for a single case.
+
+    Executes ``assert_phase1_retrieval`` for ``PHASE1_STAGES`` and
+    ``assert_phase2_generation`` for ``PHASE2_STAGES`` without invoking any LLM judge.
+
+    Args:
+        case: Raw evaluation case dictionary from a governed suite.
+        retrieval_result: Output of retrieval (required when ``target_stage`` is in ``PHASE1_STAGES``).
+        gen_result: Output of generation (required when ``target_stage`` is in ``PHASE2_STAGES``).
+        top_k: Maximum retrieval rank budget.
+
+    Returns:
+        Tuple of ``(passed, failure_category)``. When ``passed`` is True, ``failure_category``
+        is ``None``; otherwise it is a closed ``DeterministicFailureCategory`` member.
+    """
+    stage = case["target_stage"]
+    try:
+        if stage in PHASE1_STAGES:
+            if retrieval_result is None:
+                return False, DeterministicFailureCategory.TOP_K_CONTRACT_VIOLATION
+            assert_phase1_retrieval(case, retrieval_result, top_k=top_k)
+        if stage in PHASE2_STAGES:
+            if gen_result is None:
+                return False, DeterministicFailureCategory.BEHAVIOR_MISMATCH
+            assert_phase2_generation(case, gen_result)
+    except AssertionError as exc:
+        return False, _classify_deterministic_error(str(exc))
+    return True, None

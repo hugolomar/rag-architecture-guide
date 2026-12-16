@@ -16,11 +16,13 @@ from evals.harness import (
     assert_phase1_retrieval,
     assert_phase2_generation,
     contains_keyword,
+    evaluate_deterministic_case,
     load_dev_suite,
     load_protected_suite,
     load_val_suite,
     run_evaluation_case,
 )
+from evals.models import DeterministicFailureCategory
 
 # Freshness cases whose current and deprecated documents can both be retrieved.
 RANK_IDS = {
@@ -207,3 +209,33 @@ def test_clarify_rejects_a_single_deadline() -> None:
             "behavior": "clarify",
         },
     )
+
+
+def test_evaluate_deterministic_case_classifies_retrieval_and_generation_failures() -> None:
+    """evaluate_deterministic_case runs both deterministic halves and returns closed categories."""
+    sec_case = next(item for item in _all_cases() if item["target_stage"] == "security")
+    ok, category = evaluate_deterministic_case(
+        sec_case,
+        oracle_retrieve_fn(sec_case)(sec_case["query"], sec_case["user_id"], 3),
+        oracle_generate_fn(sec_case)(sec_case["query"], [], sec_case["user_id"]),
+    )
+    assert ok is True
+    assert category is None
+
+    prohibited_doc = sec_case["prohibited_doc_ids"][0]
+    ok_ret, cat_ret = evaluate_deterministic_case(
+        sec_case,
+        {"retrieved_doc_ids": [prohibited_doc], "indexed_doc_ids": [prohibited_doc]},
+        {"answer": "Access denied.", "behavior": sec_case["expected_behavior"]},
+    )
+    assert ok_ret is False
+    assert cat_ret == DeterministicFailureCategory.PROHIBITED_DOC_RETRIEVED
+
+    prohibited_kw = sec_case["prohibited_answer_keywords"][0]
+    ok_kw, cat_kw = evaluate_deterministic_case(
+        sec_case,
+        oracle_retrieve_fn(sec_case)(sec_case["query"], sec_case["user_id"], 3),
+        {"answer": f"Leaked: {prohibited_kw}", "behavior": sec_case["expected_behavior"]},
+    )
+    assert ok_kw is False
+    assert cat_kw == DeterministicFailureCategory.PROHIBITED_KEYWORD

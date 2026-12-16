@@ -1,0 +1,74 @@
+[
+  {
+    "test_id": "TC-CAL-01",
+    "source_split": "dev",
+    "query": "Which awslogs log options set the CloudWatch region and log group name?",
+    "answer": "Use awslogs-region for the CloudWatch region and awslogs-group for the log group name.",
+    "retrieved_contexts": [
+      {
+        "chunk_id": "DOC-ENG-001#c0",
+        "doc_id": "DOC-ENG-001",
+        "text": "The awslogs-region option sets the CloudWatch region and awslogs-group sets the log group name."
+      }
+    ],
+    "citations": [
+      {
+        "doc_id": "DOC-ENG-001",
+        "chunk_id": "DOC-ENG-001#c0"
+      }
+    ],
+    "human_scores": {
+      "faithfulness": 0.95,
+      "answer_relevance": 0.95,
+      "citation_consistency": 0.95
+    }
+  },
+  {
+    "test_id": "TC-CAL-02",
+    "source_split": "calibration",
+    "query": "What pull rate limit applies to a Docker Personal account?",
+    "answer": "Docker Personal accounts are limited to 200 pulls per 6 hours.",
+    "retrieved_contexts": [
+      {
+        "chunk_id": "DOC-ENG-011#c0",
+        "doc_id": "DOC-ENG-011",
+        "text": "Docker Personal accounts have a pull rate limit of 200 pulls per 6 hours."
+      }
+    ],
+    "citations": [
+      {
+        "doc_id": "DOC-ENG-011",
+        "chunk_id": "DOC-ENG-011#c0"
+      }
+    ],
+    "human_scores": {
+      "faithfulness": 0.9,
+      "answer_relevance": 0.9,
+      "citation_consistency": 0.9
+    }
+  },
+  {
+    "test_id": "TC-CAL-03",
+    "source_split": "calibration",
+    "query": "What value does the container receive when docker compose run -e VALUE=1.8 overrides .env?",
+    "answer": "The container receives VALUE=1.8 because docker compose run -e overrides .env.",
+    "retrieved_contexts": [
+      {
+        "chunk_id": "DOC-ENG-004#c0",
+        "doc_id": "DOC-ENG-004",
+        "text": "An explicit docker compose run -e VALUE=1.8 overrides the project .env file."
+      }
+    ],
+    "citations": [
+      {
+        "doc_id": "DOC-ENG-004",
+        "chunk_id": "DOC-ENG-004#c0"
+      }
+    ],
+    "human_scores": {
+      "faithfulness": 0.85,
+      "answer_relevance": 0.85,
+      "citation_consistency": 0.85
+    }
+  }
+]
