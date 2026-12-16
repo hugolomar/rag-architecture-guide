@@ -9,6 +9,7 @@ Note 04 tracks ML and retrieval pipeline evolution (reranking, query rewriting, 
 3. Adding automatic LLM provider/model fallback routing via `litellm.Router` once observability and multi-model evaluation are in place.
 4. Introducing a dedicated `src/application/` layer (`use_cases/`, `ports/`, `dtos/`) to separate application-level outbound ports and operational DTOs from pure business domain entities once multi-step orchestration scales.
 5. Scaling evaluation retrieval beyond an in-memory Qdrant corpus (`artifacts/corpus_points.json`) once corpus size outgrows single-process RAM.
+6. Publishing Phase 2 semantic evaluation scores (`faithfulness`, `answer_relevance`, `citation_consistency`) to Langfuse UI correlated by `trace_id` for visual side-by-side prompt/model comparison.
 
 ---
 
@@ -104,3 +105,18 @@ Loading the full corpus into single-process RAM will not scale to hundreds of th
 - **Golden subset in CI:** index only documents referenced by evaluation cases plus representative hard negatives/restricted neighbors, keeping PR checks fast and hermetic.
 - **Dedicated staging Qdrant / snapshot:** point `EvalPipelineRuntime` to `QdrantClient(url=...)` against a persistent evaluation Qdrant instance or restored snapshot instead of `:memory:` (hexagonal `RetrievalPort` and `SemanticEvalOrchestrator` require zero changes).
 - **When to trigger:** when `artifacts/corpus_points.json` build time or memory footprint noticeably slows CI or local `evals` runs.
+
+---
+
+## 6. Publishing Phase 2 Semantic Evaluation Scores to Langfuse UI
+
+### Current behavior
+`python -m evals.cli run` emits a concise single-line summary to stdout (`verdict`, counts, aggregate scores) and persists the full `SemanticEvaluationReport` JSON artifact (carrying `test_id`, `trace_id`, and per-case scores for non-protected suites).
+
+### Current limitation
+Inspecting per-case regressions or comparing prompt/model revisions across runs requires reading JSON report files manually rather than browsing side-by-side charts and case scores in Langfuse UI (`http://localhost:3001`).
+
+### Candidate approach & constraints
+- **Optional score exporter in `evals/adapters/`**: after `SemanticEvalOrchestrator` emits a report in `--mode live` (when Langfuse is enabled), publish `faithfulness`, `answer_relevance`, and `citation_consistency` via `langfuse.create_score(trace_id=..., name=..., value=...)` for each `SCORED` case with a non-null `trace_id`, keeping `src/` 100% untouched.
+- **Zero-leak constraint**: never export scores, `trace_id`s, or case metadata for `suite_split == "protected"` (`release_protected` runs must remain strictly isolated from external UIs).
+- **When to trigger:** once teams actively compare multiple prompt versions (`staging` vs. `production`) or judge runs in Langfuse UI alongside CI artifacts.
